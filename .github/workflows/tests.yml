@@ -30,7 +30,7 @@ jobs:
       - name: Version
         run: python -c "import sys; print(sys.version)"
 
-      - name: Lint (pyflakes: undefined names, unused imports and variables)
+      - name: "Lint (pyflakes: undefined names, unused imports and variables)"
         # Catches NameErrors on code paths no test executes (v0.8.0 shipped one in `measure --questions`).
         run: |
           python -m pip install ruff

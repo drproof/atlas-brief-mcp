@@ -10,7 +10,7 @@ from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
-from . import search as search_mod
+from . import __version__, search as search_mod
 from .config import find_root
 from .indexer import ensure_fresh, open_index
 
@@ -48,6 +48,9 @@ INSTRUCTIONS = (
 )
 
 mcp = FastMCP("atlas", instructions=INSTRUCTIONS)
+# FastMCP takes no version argument and would announce the `mcp` library's own
+# version in `serverInfo` — clients then show "atlas 1.30.0" for atlas 0.8.x.
+mcp._mcp_server.version = __version__
 
 _READ_ONLY_LOCAL = ToolAnnotations(
     readOnlyHint=True,

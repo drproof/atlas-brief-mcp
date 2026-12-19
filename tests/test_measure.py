@@ -195,3 +195,19 @@ def test_google_extra_missing_gives_install_hint(monkeypatch):
     monkeypatch.setattr(builtins, "__import__", fake_import)
     with pytest.raises(gdocs.SyncError, match=r"atlas-brief-mcp\[google\]"):
         gdocs.require_google()
+
+
+def test_cli_measure_with_question_file(small_project, tmp_path, capsys):
+    """`atlas measure --questions FILE` is the README's independent benchmark — it must run."""
+    from atlas import cli
+
+    root, _conn = small_project
+    qfile = tmp_path / "questions.txt"
+    qfile.write_text("# comment\nWo liefert der Reaktor Energie?\n", encoding="utf-8")
+
+    code = cli.main(["--root", str(root), "measure", "--questions", str(qfile)])
+
+    assert code in (0, None)
+    out = capsys.readouterr().out
+    assert "Fixed cost per session" in out
+    assert "Questions were derived" not in out

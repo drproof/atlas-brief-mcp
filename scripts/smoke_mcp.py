@@ -107,6 +107,10 @@ def main() -> int:
         if message_id == 1:
             info = result["serverInfo"]
             print(f"[ok] initialize  -> {info['name']} {info['version']}, protocol {result['protocolVersion']}")
+            from atlas import __version__ as atlas_version
+            if info["version"] != atlas_version:
+                failures += 1
+                print(f"[ERROR] serverInfo.version {info['version']} != atlas {atlas_version}")
             # Server instructions are the only rules a client sees when no
             # AGENTS.md is loaded — they must arrive in the handshake.
             instructions = result.get("instructions") or ""

@@ -134,3 +134,9 @@ def test_apply_tool_profile_removes_tools_from_listing():
 
     mcp_server.apply_tool_profile(server, {"drop_me", "not_registered"})
     assert [t.name for t in asyncio.run(server.list_tools())] == ["keep_me"]
+
+
+def test_server_announces_atlas_version_not_mcp_library_version():
+    from atlas import __version__
+
+    assert mcp_server.mcp._mcp_server.version == __version__

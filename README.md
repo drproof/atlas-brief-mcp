@@ -16,7 +16,7 @@
 
 `atlas` is a local MCP server for coding agents. Ask *"where is the damage model described?"* and get back a file, a line, and a section anchor (~60 tokens) — instead of dumping 20,000+ tokens of raw Markdown into the context window.
 
-When the agent finishes a task and tries to mark a work order `✅ DONE`, `atlas` checks the codebase first: **if the target function or class is defined with zero callers/references, the checkoff is refused.**
+When the agent finishes a task and tries to mark a work order `✅ DONE`, `atlas` checks the codebase first: **if the target function or class has zero callers/references in production code, the checkoff is refused.** Calls from test files and bare string mentions are reported, but never count: a test proves the logic, not that the product reaches it.
 
 ```text
 ┌──────────────┐    ~60 tok     ┌──────────────┐   section only   ┌─────────────────┐
@@ -53,11 +53,17 @@ That failure has a shape, and `atlas` answers it with a hard refusal instead of 
 
 That check runs **before** any network or filesystem write, so it costs nothing when it blocks. It has caught this exact class of mistake twice in real use.
 
+**What counts as wiring:** a direct call `name(`, a callable passed without parentheses (`signal.connect(name)`), the name as a string *argument* (`call("name")`, `Callable(self, "name")`, `getattr(o, "name")`, `obj["name"]`), and Godot `.tscn` connections. **What does not:** anything in test files (`tests/`, `test_*.py`, `*_test.go`, `*.spec.ts`, `*Test.java`, …), comments, docstrings, and the name merely appearing inside a string (`x = "name"`, log messages).
+
+**Known limit:** wiring is matched by name, not by resolved reference. If several definitions share a name, a caller of one also counts for the others — `atlas` flags such symbols as ambiguous instead of pretending certainty.
+
 ---
 
 ## 📊 Measured Benchmarks
 
-All numbers below were measured with `atlas measure` on a real production project (5-tab specification document, 124 sections, 218 source files) — no synthetic estimates:
+All numbers below were measured with `atlas measure` on a real production project (5-tab specification document, 124 sections, 218 source files) — no synthetic estimates.
+
+> **Read these numbers fairly.** The baseline is reading whole files. A careful agent with targeted `Grep` + partial reads lands somewhere in between, and the default questions are derived from section headings, which favours the index. The token cost of the 16 tool definitions in every session is not included. Run `atlas measure --questions` with your own questions for a number that applies to you.
 
 | Task | Naive File Read (`Read` / `Grep`) | With `atlas` (SQLite FTS5 + AST/Regex) | Token Reduction |
 |---|---:|---:|---:|
@@ -73,7 +79,7 @@ All numbers below were measured with `atlas measure` on a real production projec
 | **Granularity** | Full files (10k–70k tokens) | Section snippets (~300–1,000 tokens) | **~60-token pointers** (`atlas_where`) + on-demand sections (`atlas_read`) |
 | **Search Engine** | Linear grep | Embeddings or basic FTS | **Local SQLite FTS5 (BM25)** + EN/DE compound & umlaut folding |
 | **Code Symbol & Caller Lookup** | Manual grep across repo | ❌ None | ✅ **`atlas_code_find`** across 9 languages (definitions + call/ref counts) |
-| **Dead-Code Wiring Gate** | ❌ Trusts agent self-report | ❌ Read-only | ✅ **Refuses `✅ DONE`** when `verify_symbols` has 0 callers |
+| **Dead-Code Wiring Gate** | ❌ Trusts agent self-report | ❌ Read-only | ✅ **Refuses `✅ DONE`** when `verify_symbols` has 0 production callers (tests don't count) |
 | **Task & Work-Order State** | Lost when chat ends | ❌ None | ✅ **`atlas_status` / `atlas_tasks` / `atlas_brief`** persisted in docs |
 | **Cloud & Privacy** | Local | Varies (often cloud embeddings) | **100% local & offline** (optional Google Docs/Sheets OAuth) |
 
@@ -229,7 +235,7 @@ If you installed `atlas` via `uv tool install atlas-brief-mcp` (or let `atlas in
 
 Same block as above. On Windows, use `"command": "atlas.exe"` if the bare command name is not resolved.
 
-> **Built-in Agent Guardrails:** On connect, `atlas` delivers its own MCP `instructions` telling the agent to route documentation lookups through `atlas_where` → `atlas_read` instead of `Read`/`Grep`, and to call `atlas_set_status` / `atlas_publish` only after tests pass.
+> **Built-in Agent Guardrails:** On connect, `atlas` delivers its own MCP `instructions` telling the agent to route documentation lookups through `atlas_where` → `atlas_read` instead of reading whole files (with a fallback to direct reads when atlas errors or finds nothing), and to call `atlas_set_status` / `atlas_publish` only after tests pass.
 
 ---
 
@@ -316,18 +322,19 @@ atlas measure --questions my-questions.txt    # One question per line
 
 - **Not a prose editor:** It writes verified status markers and spreadsheet rows/cells, not design prose.
 - **Not a web crawler:** It indexes the documentation folders in your repository (and optional bound Google Docs).
-- **Not a test replacement:** The wiring gate verifies that a symbol is defined and referenced/called — not that its logic is bug-free.
+- **Not a test replacement:** The wiring gate verifies that a symbol is defined and referenced/called from production code — not that its logic is bug-free.
+- **Not a type checker:** Wiring is matched by name across 9 languages with regexes, not resolved through imports. It catches the forgotten caller, not every dead path.
 
 ---
 
 ## 🧪 Automated Tests
 
 ```bash
-uv run pytest -q                                           # 266 unit & integration tests (offline)
+uv run pytest -q                                           # 276 unit & integration tests (offline)
 uv run python scripts/smoke_mcp.py --root examples/demo    # End-to-end JSON-RPC MCP smoke test
 ```
 
-All 266 tests run completely offline. Every Google Docs & Sheets interaction is tested against deterministic fakes — including edge cases where the API swallows a write or lags on export.
+All 276 tests run completely offline. Every Google Docs & Sheets interaction is tested against deterministic fakes — including edge cases where the API swallows a write or lags on export.
 
 ## 📄 License
 

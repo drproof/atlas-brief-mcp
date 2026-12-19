@@ -176,10 +176,17 @@ def check(root, symbols: list[str]) -> dict:
             "signature": exact[0]["signature"] if exact else "",
             "calls": usage["call_count"],
             "refs": usage["ref_count"],
+            "tests": usage["test_count"],
             "ok": bool(exact) and bound > 0,
         }
+        if len(exact) > 1:
+            # Wiring is counted by name: with several definitions a caller of
+            # one also "wires" the others. Say so instead of claiming certainty.
+            entry["ambiguous"] = [f"{d['path']}:{d['line']}" for d in exact]
         if not exact:
             entry["reason"] = "not defined"
+        elif bound == 0 and usage["test_count"]:
+            entry["reason"] = "defined, but only called from tests"
         elif bound == 0:
             entry["reason"] = "defined, but never called or bound"
         report.append(entry)
@@ -192,6 +199,12 @@ def check(root, symbols: list[str]) -> dict:
 def _verdict(entry: dict) -> str:
     if not entry["defined"]:
         return f"'{entry['symbol']}' is not defined in the project"
+    if entry.get("tests"):
+        return (
+            f"'{entry['symbol']}' is defined in {entry['definition']} but only "
+            f"tests reach it ({entry['tests']} test mention(s), 0 production "
+            "calls or references)"
+        )
     return (
         f"'{entry['symbol']}' is defined in {entry['definition']} but "
         "never called or bound (0 calls, 0 references)"
@@ -216,10 +229,19 @@ def summary(result: dict) -> str:
     for entry in result["symbols"]:
         mark = "✓" if entry["ok"] else "✗"
         where = entry["definition"] or "—"
-        lines.append(
+        line = (
             f"  {mark} {entry['symbol']}  {where}  "
             f"{entry['calls']} call(s), {entry['refs']} reference(s)"
         )
+        if entry.get("tests"):
+            line += f", {entry['tests']} in tests (not counted)"
+        lines.append(line)
+        if entry.get("ambiguous"):
+            lines.append(
+                f"    ⚠ {len(entry['ambiguous'])} definitions share this name "
+                f"({', '.join(entry['ambiguous'])}) — wiring is counted by name, "
+                "so check the call sites belong to this one"
+            )
     return "\n".join(lines)
 
 

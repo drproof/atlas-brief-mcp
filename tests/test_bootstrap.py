@@ -471,3 +471,15 @@ def test_init_hook_installs_pre_commit_hook(tmp_path):
     report2 = bootstrap.init_project(root, hook=True)
     assert ".git/hooks/pre-commit" in report2["kept"]
 
+
+
+def test_init_writes_valid_mcp_json(tmp_path):
+    """`.mcp.json` is written verbatim, so doubled `{{` braces made it invalid JSON."""
+    root = _dummy_repo(tmp_path)
+    bootstrap.init_project(root)
+
+    config = json.loads((root / ".mcp.json").read_text(encoding="utf-8"))
+    server = config["mcpServers"]["atlas"]
+    assert server["command"] == "atlas"
+    assert server["args"] == ["serve"]
+    assert server["env"] == {"ATLAS_ROOT": "."}

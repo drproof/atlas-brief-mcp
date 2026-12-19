@@ -36,6 +36,7 @@ from .bootstrap import (
     _func_body_end,
     _paren_delta,
     iter_def_patterns,
+    is_test_path,
     iter_source_files,
 )
 
@@ -701,6 +702,60 @@ def _import_lines_in_text(clean_text: str, suffix: str = "") -> set[int]:
     return import_lines
 
 
+# --- What does *not* count as wiring ------------------------------------------
+#
+# The gate exists because code was reported "done" that production never reached.
+# Two loopholes reopened exactly that hole:
+#
+# 1. A unit test calling the function counted as a caller. "No checkoff without
+#    green tests" then satisfied the gate by itself — production still unwired.
+#    Test-file mentions are now reported separately and never count.
+# 2. Any string containing the name counted as a reference (`x = "apply_damage"`,
+#    log messages). Only a string that *is* the name and is passed as an argument
+#    or subscript (`call("name")`, `Callable(self, "name")`, `getattr(o, "name")`,
+#    `obj["name"]`) still counts: that is how dynamic dispatch binds a method.
+
+def _mask_strings(line: str, suffix: str = "") -> str:
+    """Blank out the contents of single-line string literals, keeping the quotes.
+
+    Interpolating strings (`f"..."`, `$"..."`) and JS template literals stay as
+    they are: code inside `{...}` is a real call. Rust uses `'` for lifetimes,
+    so there only `"` opens a string.
+    """
+    quotes = ('"',) if suffix.lower() == ".rs" else ('"', "'")
+    out: list[str] = []
+    i, n = 0, len(line)
+    while i < n:
+        ch = line[i]
+        if ch in quotes:
+            prefix = line[i - 1] if i else ""
+            interpolated = prefix in ("f", "F", "$") and (
+                i < 2 or not (line[i - 2].isalnum() or line[i - 2] == "_")
+                or line[i - 2] in "rRbB"
+            )
+            j = i + 1
+            while j < n and line[j] != ch:
+                j += 2 if line[j] == "\\" else 1
+            end = min(j, n)
+            out.append(ch)
+            out.append(line[i + 1:end] if interpolated else " " * (end - i - 1))
+            if j < n:
+                out.append(ch)
+            i = j + 1
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def _string_binding_re(needle: str) -> re.Pattern:
+    """`"name"` (or GDScript `&"name"`) as a call argument or subscript key."""
+    name = re.escape(needle)
+    return re.compile(
+        rf"""[(\[,][ \t]*[&^]?(?:"{name}"|'{name}')[ \t]*(?:[,)\]]|$)"""
+    )
+
+
 def references(root, symbol: str, limit: int = 20) -> dict:
     """Find all places that *use* the symbol — split into calls and references.
 
@@ -711,14 +766,22 @@ def references(root, symbol: str, limit: int = 20) -> dict:
     The distinction matters: a symbol with 0 `calls` but 3 `refs` is bound via
     signals and is alive. A symbol with 0 `calls` **and** 0 `refs` (including a
     symbol that is merely imported and never invoked) is dead.
+
+    `tests` = every mention from a test file. Reported, never counted: a symbol
+    only a test reaches is not wired into the product. A bare string mention
+    (`x = "name"`, a log message) is neither a call nor a reference.
     """
     needle = symbol.strip()
-    result = {"calls": [], "refs": [], "call_count": 0, "ref_count": 0}
+    result = {
+        "calls": [], "refs": [], "tests": [],
+        "call_count": 0, "ref_count": 0, "test_count": 0,
+    }
     if not needle:
         return result
 
     word = re.compile(rf"\b{re.escape(needle)}\b")
     call_re = re.compile(rf"\b{re.escape(needle)}\s*\(")
+    string_binding_re = _string_binding_re(needle)
 
     for path in _iter_all_sources(Path(root)):
         text = _read(path)
@@ -728,6 +791,7 @@ def references(root, symbol: str, limit: int = 20) -> dict:
             text = text.replace("\r\n", "\n").replace("\r", "\n")
 
         rel = path.relative_to(root).as_posix()
+        in_tests = is_test_path(rel)
 
         if path.suffix == ".tscn":
             # In scenes every mention is a binding (signal connection, CallMethodTrack, or Callable).
@@ -741,7 +805,7 @@ def references(root, symbol: str, limit: int = 20) -> dict:
                     if matched_tscn:
                         break
                 if matched_tscn:
-                    result["refs"].append(
+                    result["tests" if in_tests else "refs"].append(
                         {"path": rel, "line": number, "text": line.strip()[:160]}
                     )
             continue
@@ -763,15 +827,24 @@ def references(root, symbol: str, limit: int = 20) -> dict:
                 continue
 
             entry = {"path": rel, "line": number, "text": raw_line.strip()[:160]}
-            if call_re.search(clean_line):
-                result["calls"].append(entry)
+            if in_tests:
+                result["tests"].append(entry)
+                continue
+            code_line = _mask_strings(clean_line, path.suffix)
+            if word.search(code_line):
+                bucket = "calls" if call_re.search(code_line) else "refs"
+            elif string_binding_re.search(clean_line):
+                bucket = "refs"
             else:
-                result["refs"].append(entry)
+                continue  # only mentioned inside a string: not wiring
+            result[bucket].append(entry)
 
     result["call_count"] = len(result["calls"])
     result["ref_count"] = len(result["refs"])
+    result["test_count"] = len(result["tests"])
     result["calls"] = result["calls"][:limit]
     result["refs"] = result["refs"][:limit]
+    result["tests"] = result["tests"][:limit]
     return result
 
 
@@ -795,7 +868,7 @@ def render(
     total = usage["call_count"] + usage["ref_count"]
     guards_map = verify.symbol_guards(root)
 
-    if not hits and not total and symbol.strip() not in guards_map:
+    if not hits and not total and not usage["test_count"] and symbol.strip() not in guards_map:
         return (
             f"No match for '{symbol}' — neither as a definition nor as "
             "a usage (including .tscn signal connections)."
@@ -849,10 +922,13 @@ def render(
             )
 
     # Always include wiring info. Costs two lines and prevents WO 8.
-    lines.append(
+    wiring = (
         f"Wiring: {usage['call_count']} call(s), "
         f"{usage['ref_count']} reference(s) (signal/Callable/.tscn)"
     )
+    if usage["test_count"]:
+        wiring += f"; {usage['test_count']} in tests (not counted)"
+    lines.append(wiring)
 
     if hits and total == 0:
         lines.append("")
@@ -860,6 +936,10 @@ def render(
             f"⚠ '{symbol}' is defined, but NEVER called or bound — "
             "neither via `name(`, via signal Callable, via `call(\"...\")` nor in a .tscn."
         )
+        if usage["test_count"]:
+            lines.append(
+                "  Only tests reach it: a test proves the logic, not that production calls it."
+            )
         lines.append("  An implementation without a caller is dead code (see WO 8).")
     elif usage["call_count"] == 0 and usage["ref_count"] > 0:
         lines.append(
@@ -877,6 +957,11 @@ def render(
             lines.append(f"References ({usage['ref_count']}):")
             for hit in usage["refs"]:
                 lines.append(f"  {hit['path']}:{hit['line']}  {hit['text']}")
+    if with_usage and usage["tests"]:
+        lines.append("")
+        lines.append(f"In tests ({usage['test_count']}, not counted as wiring):")
+        for hit in usage["tests"]:
+            lines.append(f"  {hit['path']}:{hit['line']}  {hit['text']}")
 
     lines.append("")
     lines.append("_Read signatures and match lines only, not full files._")

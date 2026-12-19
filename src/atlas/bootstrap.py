@@ -32,6 +32,21 @@ def estimate_tokens(text: str) -> int:
     return round(len(text) / TOKENS_PER_CHAR)
 
 
+_TEST_DIR_NAMES = {"test", "tests", "__tests__", "spec", "specs", "testing"}
+_TEST_FILE_RE = re.compile(
+    r"(?:^test_.*|.*_test|.*\.(?:test|spec)|.*(?:Test|Tests|Spec))"
+    r"\.(?:py|gd|go|rs|ts|tsx|js|jsx|mjs|cjs|java|kt|cs|swift)$"
+)
+
+
+def is_test_path(rel: str) -> bool:
+    """True for files that only test code: they prove nothing about production wiring."""
+    parts = rel.replace("\\", "/").split("/")
+    if any(part in _TEST_DIR_NAMES for part in parts[:-1]):
+        return True
+    return bool(_TEST_FILE_RE.match(parts[-1]))
+
+
 def iter_source_files(root: Path):
     """Yield source files without descending into excluded or huge directories.
 
@@ -497,7 +512,7 @@ def scan_repository(root: Path) -> dict:
 
 
 def _find_unwired(sources: list[tuple[str, str, int]]) -> list[dict]:
-    """Find functions > 15 lines whose name appears nowhere else in the codebase.
+    """Find functions > 15 lines whose name appears nowhere else in production code.
 
     One pass over the combined text per symbol: `str.count` runs in C, keeping
     the scan under one second even across a hundred files.
@@ -511,11 +526,18 @@ def _find_unwired(sources: list[tuple[str, str, int]]) -> list[dict]:
       `@pytest.fixture` bind the function to a framework, so it never appears
       as a call in the code.
     """
-    haystack = "\n".join(text for _rel, text, _t in sources)
+    # Tests do not wire product code: a function only a test calls is exactly
+    # the "implemented, never connected" case this scan hunts. Test helpers
+    # themselves are still checked — against everything, tests included.
+    product_haystack = "\n".join(
+        text for rel, text, _t in sources if not is_test_path(rel)
+    )
+    full_haystack = "\n".join(text for _rel, text, _t in sources)
     findings: list[dict] = []
     seen: set[str] = set()
 
     for rel, text, _tokens in sources:
+        haystack = full_haystack if is_test_path(rel) else product_haystack
         lines = text.splitlines()
         is_entry = Path(rel).name.lower() in ENTRY_FILES
         for name, start, def_line in _iter_defs(text, suffix=Path(rel).suffix):
@@ -771,7 +793,7 @@ AGENTS_TEMPLATE = """# Project guidelines: {name}
 
 ## Documentation
 
-**Documentation is accessed through the `atlas` MCP server only:**
+**Documentation is accessed through the `atlas` MCP server first:**
 
 | Question | Tool |
 |---|---|
@@ -783,42 +805,48 @@ AGENTS_TEMPLATE = """# Project guidelines: {name}
 | Symbol/file in code | `atlas_code_find("name")` |
 
 **Mandatory:**
-- For every documentation question use `atlas_where` first — do not open the
-  source files with Read/Grep and do not search the codebase.
+- For every documentation question use `atlas_where` first instead of reading
+  whole Markdown files. If atlas is unavailable, errors, or finds nothing, read
+  the specific source file directly — never stay blind because a tool is down.
 - `.atlas/` is off-limits to file tools: the cache is overwritten on the next
   sync, and reading it directly costs tens of thousands of tokens.
 - Work order status is a tool call, not a text edit: `atlas_publish` (new
   order) or `atlas_set_status` (tick an existing one off).
 - No checkoff without green tests. Checkoff is the last step of a turn.
 - Pass `verify_symbols=[...]` when closing: functions that are defined but
-  never called do not count as delivered.
+  never called from production code do not count as delivered. Calls from test
+  files and bare string mentions are reported, but never count as wiring.
 - A `✅` is a point-in-time acceptance. If a feature breaks later, the old
   order is not reopened — a new one is created.
 """
 
 ANTIGRAVITY_TEMPLATE = """# Atlas rules
 
-- **Documentation access is a tool call:** use the `atlas` MCP server
-  (`atlas_where`, `atlas_read`, `atlas_status`, `atlas_code_find`). Never grep
-  `.atlas/cache/` — the cache is overwritten on the next sync.
+- **Documentation access goes through atlas first:** use the `atlas` MCP server
+  (`atlas_where`, `atlas_read`, `atlas_status`, `atlas_code_find`). If it is
+  unavailable or finds nothing, read the specific source file directly. Never
+  grep `.atlas/cache/` — the cache is overwritten on the next sync.
 - **`.atlas/` is off-limits to file tools.**
 - **Work order status is written by tool, not by editing:** `atlas_publish` for a
   new order, `atlas_set_status` to tick an existing one off.
 - **No checkoff without green tests**, and pass `verify_symbols=[...]`: a symbol
-  that is defined but never called is not delivered.
+  that production code never calls is not delivered — a test calling it does
+  not count.
 - **`✅` is a point-in-time acceptance.** A later regression becomes a new work
   order, never a reopened old one.
 """
 
-MCP_TEMPLATE = """{{
-  "mcpServers": {{
-    "atlas": {{
+# Written verbatim (never passed through `.format()`), so single braces: doubled
+# `{{` here once produced invalid JSON in every project `atlas init` touched.
+MCP_TEMPLATE = """{
+  "mcpServers": {
+    "atlas": {
       "command": "atlas",
       "args": ["serve"],
-      "env": {{"ATLAS_ROOT": "."}}
-    }}
-  }}
-}}
+      "env": {"ATLAS_ROOT": "."}
+    }
+  }
+}
 """
 
 GITIGNORE_LINES = (".atlas/", ".gdd/", "__pycache__/", "*.pyc")

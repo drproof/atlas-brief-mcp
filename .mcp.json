@@ -1,9 +1,9 @@
-{{
-  "mcpServers": {{
-    "atlas": {{
+{
+  "mcpServers": {
+    "atlas": {
       "command": "atlas",
       "args": ["serve"],
-      "env": {{"ATLAS_ROOT": "."}}
-    }}
-  }}
-}}
+      "env": {"ATLAS_ROOT": "."}
+    }
+  }
+}

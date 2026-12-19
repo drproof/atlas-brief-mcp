@@ -74,3 +74,12 @@ def test_alias_file_is_reread_on_change(tmp_path):
     import os
     os.utime(path, (0, 0))  # Force mtime change to bypass cache
     assert normalize.load_aliases(path) == 2
+
+
+def test_prefix_subsumed_variants_are_not_double_counted():
+    """'schad'* already matches every 'schaden' token; both would count it twice."""
+    from atlas.normalize import build_match
+
+    match = build_match("Schaden Schad")
+    assert match == '"schad"*'
+    assert '"ap-farben"*' in build_match("AP-Farben")  # phrases stay

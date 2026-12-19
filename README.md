@@ -221,7 +221,7 @@ Measured on 24 real questions with known answers across three projects (16 Germa
 
 **Held-out check.** Because those 24 questions were written by the same agent that tuned the weights, a separate agent wrote 43 new questions from the docs of the same three projects (34 answerable, phrased the way a person asks without the doc open; 9 not covered), and another agent that never saw the docs guessed 2–4 synonyms per question:
 
-| 43 held-out questions | v0.10.0 | v0.12.0 |
+| 43 held-out questions | v0.10.0 | v0.12.1 |
 |---|---|---|
 | correct, no synonyms (of 34) | 10 | 11 |
 | correct, retry with the blind synonyms after a weak result | — | **21** |
@@ -229,6 +229,19 @@ Measured on 24 real questions with known answers across three projects (16 Germa
 | not-covered questions flagged weak (of 9) | 4 | **9** (7 after the retry) |
 
 Plain lexical search finds only about a third of naturally phrased questions. What carries over is the flag: most misses now say `confidence: low`, and the retry the hint asks for nearly doubles the hit rate. None of the weights were tuned on this set.
+
+**Final check on unseen questions.** Tuning on the held-out set above would have made it a development set, so a third agent wrote another 43 questions (different sections, same projects) that were looked at only once, after all changes:
+
+| 43 unseen questions | v0.10.0 | v0.12.1 |
+|---|---|---|
+| correct, no synonyms (of 34) | 14 | 14 |
+| correct, retry with blind synonyms after a weak result | — | **21** |
+| wrong but presented as confident, no synonyms | 7 | **4** |
+| not-covered questions flagged weak (of 9) | 4 | **9** |
+
+Keyword recall did not improve between versions; what improved is knowing when it failed. One caveat this set exposed: after a synonym retry, 8 wrong answers come back without the low-confidence flag, because a guessed synonym can match an unrelated section. Treat a retried answer as a lead and read the section before relying on it.
+
+**Tried and dropped** (all measured, none shipped): Snowball stemming of question words (its apparent gain came from counting a word and its stem twice; without that, no gain), more stop words (fewer weak flags on wrong answers), requiring one synonym per missing word (4 correct answers flagged weak to catch 1 more uncovered question), and an optional semantic fallback with a 530 MB multilingual model2vec model for weak results (+3 on the development set, −3 on the unseen set).
 
 A hit is also flagged weak when a word of the question occurs nowhere in the docs (the project has no "Matchmaking") and no synonym stands in for it. That halved confidently wrong answers (4 → 2) at the price of 2 correct English answers flagged weak, which costs the agent one extra ~60-token call. Separable German participles reach their noun ("aufgelöst" → "Auflösung"). These weights are tuned on those 24 questions; treat the numbers as indicative, not as a benchmark.
 
@@ -394,11 +407,11 @@ atlas measure --questions my-questions.txt    # One question per line
 ## 🧪 Automated Tests
 
 ```bash
-uv run pytest -q                                           # 307 unit & integration tests (offline, no Google libraries needed)
+uv run pytest -q                                           # 308 unit & integration tests (offline, no Google libraries needed)
 uv run python scripts/smoke_mcp.py --root examples/demo    # End-to-end JSON-RPC MCP smoke test
 ```
 
-All 307 tests run completely offline, with or without the `[google]` extra installed. Every Google Docs & Sheets interaction is tested against deterministic fakes — including edge cases where the API swallows a write or lags on export.
+All 308 tests run completely offline, with or without the `[google]` extra installed. Every Google Docs & Sheets interaction is tested against deterministic fakes — including edge cases where the API swallows a write or lags on export.
 
 ## 📄 License
 

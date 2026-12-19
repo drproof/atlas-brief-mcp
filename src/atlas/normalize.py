@@ -267,6 +267,13 @@ def build_match(query: str) -> str | None:
     found = terms(query)
     if not found:
         return None
+    # Every term is a prefix query, so "schad"* already matches all "schaden"
+    # tokens. Keeping both counts each occurrence twice and lets a section that
+    # merely repeats a word outrank the one that answers the question.
+    # Hyphenated terms are phrases to FTS5 ("ap-farben" = "ap" + "farben"), not
+    # tokens, so only single words take part.
+    words = [t for t in found if "-" not in t]
+    found = [t for t in found if "-" in t or not any(o != t and t.startswith(o) for o in words)]
     clauses = []
     for token in found:
         safe = token.replace('"', "")

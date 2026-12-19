@@ -23,6 +23,7 @@ INSTRUCTIONS = (
     "source file (not the cache) with your own file tools — atlas is a shortcut, "
     "never a reason to stay blind. "
     "Flow: atlas_where('topic') -> atlas_read(anchor) for the full text. "
+    "Before relying on a result, check that its heading fits the question. "
     "If a result has confidence 'low' or an off-topic heading, retry with synonyms=[...] "
     "(the docs' likely wording) before reading files. "
     "ROLE SPLIT: Synced Google Docs (.atlas/cache) are read-only design sources (GDD); "
@@ -171,7 +172,7 @@ def atlas_where(
     Behavior & Output:
     - Read-only, deterministic BM25 lookup against the local SQLite FTS5 index (auto-refreshed before query).
     - Returns a JSON string with `{found: true, anchor, path, line, heading, breadcrumb, alternatives, read_with}` when matched,
-      or `{found: false, hint}` when no section matches; `confidence: "low"` = weak match, retry with `synonyms`.
+      or `{found: false, hint}` when no section matches; `confidence: "low"` = weak match, retry with `synonyms`; `via: "synonyms"` = check the heading fits.
     """
     _, conn = _fresh()
     return search_mod.where(conn, topic, synonyms=synonyms)

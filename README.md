@@ -239,7 +239,18 @@ Plain lexical search finds only about a third of naturally phrased questions. Wh
 | wrong but presented as confident, no synonyms | 7 | **4** |
 | not-covered questions flagged weak (of 9) | 4 | **9** |
 
-Keyword recall did not improve between versions; what improved is knowing when it failed. One caveat this set exposed: after a synonym retry, 8 wrong answers come back without the low-confidence flag, because a guessed synonym can match an unrelated section. Treat a retried answer as a lead and read the section before relying on it.
+Keyword recall did not improve between versions; what improved is knowing when it failed. One caveat this set exposed: after a synonym retry, 8 wrong answers come back without the low-confidence flag, because a guessed synonym can match an unrelated section.
+
+**The agent's heading check closes part of that gap.** No coverage threshold separated right from wrong retried answers, but the headings did: on 55 confident answers from the development sets, a blind agent that saw only question, heading and breadcrumb kept all 38 correct ones and rejected 13 of 17 wrong ones (a text snippet added nothing). So since v0.12.2 a synonym match says `"via": "synonyms"` with a one-line hint to confirm the heading, and the server instructions ask for that check before relying on any result. End to end on a fourth unseen set (44 questions, blind synonyms, a separate agent following the server instructions):
+
+| 44 unseen questions | agent trusts atlas's flag only | agent also checks the heading |
+|---|---|---|
+| correct section relied on | 9 | **11** |
+| wrong section relied on | 11 | **8** |
+| answer to a not-covered question relied on | 5 | **0** |
+| correct section dismissed | 3 | **1** |
+
+Half the bad answers are caught; 8 wrong ones still look plausible from their heading alone. How much this helps depends on the calling agent, and the hint and the instruction were not measured separately. Read the section before acting on it.
 
 **Tried and dropped** (all measured, none shipped): Snowball stemming of question words (its apparent gain came from counting a word and its stem twice; without that, no gain), more stop words (fewer weak flags on wrong answers), requiring one synonym per missing word (4 correct answers flagged weak to catch 1 more uncovered question), and an optional semantic fallback with a 530 MB multilingual model2vec model for weak results (+3 on the development set, −3 on the unseen set).
 
@@ -407,11 +418,11 @@ atlas measure --questions my-questions.txt    # One question per line
 ## 🧪 Automated Tests
 
 ```bash
-uv run pytest -q                                           # 308 unit & integration tests (offline, no Google libraries needed)
+uv run pytest -q                                           # 309 unit & integration tests (offline, no Google libraries needed)
 uv run python scripts/smoke_mcp.py --root examples/demo    # End-to-end JSON-RPC MCP smoke test
 ```
 
-All 308 tests run completely offline, with or without the `[google]` extra installed. Every Google Docs & Sheets interaction is tested against deterministic fakes — including edge cases where the API swallows a write or lags on export.
+All 309 tests run completely offline, with or without the `[google]` extra installed. Every Google Docs & Sheets interaction is tested against deterministic fakes — including edge cases where the API swallows a write or lags on export.
 
 ## 📄 License
 

@@ -278,3 +278,14 @@ def test_english_inflection_is_not_an_unknown_word(tmp_path):
     hit = json.loads(search_mod.where(conn, "How are cells updated?"))
     assert hit["heading"] == "Cell updates"
     assert "confidence" not in hit
+
+
+def test_synonym_match_asks_the_agent_to_check_the_heading(tmp_path):
+    _, conn = _vocab_gap_project(tmp_path)
+    hit = json.loads(search_mod.where(conn, "Wie funktioniert der Strom an Bord?",
+                                      synonyms=["Energie", "Sicherung"]))
+    assert hit["via"] == "synonyms"
+    assert "heading" in hit["hint"]
+
+    plain = json.loads(search_mod.where(conn, "Welche Gegner gibt es?"))
+    assert "via" not in plain  # no extra tokens on ordinary lookups

@@ -525,6 +525,17 @@ def _detect_subproject(domain_dir: Path) -> str:
     return ""
 
 
+def _mentioned_elsewhere(name: str, texts: dict[str, str]) -> bool:
+    """True when `name` occurs more than once across the sources (definition + a use)."""
+    word = re.compile(rf"\b{re.escape(name)}\b")
+    count = 0
+    for text in texts.values():
+        count += len(word.findall(text))
+        if count > 1:
+            return True
+    return False
+
+
 def scan_repository(root: Path) -> dict:
     """Group files by domain, tokens, hotspots, and unwired symbols."""
     root = Path(root)
@@ -569,6 +580,11 @@ def scan_repository(root: Path) -> dict:
                 if name not in symbols:
                     symbols.append(name)
         bucket["symbols"] = symbols[:12]
+        # Big but never mentioned anywhere else: say so next to the name, so
+        # "core" does not read as "in use" (the unwired list stops at 15 lines).
+        bucket["never_called"] = [
+            name for name in bucket["symbols"] if not _mentioned_elsewhere(name, texts)
+        ]
 
     hotspots = [
         {"path": rel, "tokens": tokens}
@@ -695,8 +711,10 @@ def generate_architecture_skeleton(scan: dict, project: str = "") -> str:
             lines.append(f"- … {len(bucket['files']) - 15} more")
         if bucket["symbols"]:
             lines.append("")
+            idle = set(bucket.get("never_called") or [])
             lines.append("Core symbols: "
-                         + ", ".join(f"`{s}`" for s in bucket["symbols"]))
+                         + ", ".join(f"`{s}`" + (" (never called)" if s in idle else "")
+                                     for s in bucket["symbols"]))
         lines.append("")
         lines.append("TODO: what this domain is for, in two sentences, plus the "
                      "invariants a refactor must not break.")

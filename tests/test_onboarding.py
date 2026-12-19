@@ -108,3 +108,30 @@ def test_log_names_plan_and_refusals(tmp_path):
     lines = audit.render(tmp_path).splitlines()
     assert "plan" in lines[0] and "refused" in lines[1]
     assert lines[0].index(" ok ") == lines[1].index(" refused ")  # aligned columns
+
+
+def test_never_called_core_symbol_is_marked(tmp_path):
+    (tmp_path / "shop").mkdir()
+    (tmp_path / "shop" / "pricing.py").write_text(
+        "def apply_discount(price):\n" + "".join(f"    price -= {i}\n" for i in range(8)) + "    return price\n\n\n"
+        "def legacy_rounding(price):\n" + "".join(f"    price += {i}\n" for i in range(9)) + "    return price\n",
+        encoding="utf-8")
+    (tmp_path / "shop" / "app.py").write_text(
+        "from .pricing import apply_discount\n\nprint(apply_discount(10))\n", encoding="utf-8")
+    bootstrap.init_project(tmp_path)
+    line = next(l for l in (tmp_path / "docs" / "ARCHITECTURE.md").read_text(encoding="utf-8").splitlines()
+                if l.startswith("Core symbols:"))
+    assert "`legacy_rounding` (never called)" in line
+    assert "`apply_discount`" in line and "`apply_discount` (never" not in line
+
+
+def test_cli_write_commands_print_text_and_fail_on_no_match(tmp_path, capsys):
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "ARCHITECTURE.md").write_text(
+        "# Work Orders\n\nWork Order 1 — ⬜ OPEN (Tax):\n- [ ] Add tax\n", encoding="utf-8")
+    assert cli.main(["--root", str(tmp_path), "set-status", "--task", "Add tax", "--status", "done"]) == 0
+    out = capsys.readouterr().out
+    assert "- [ ] Add tax  ->  - [x] Add tax" in out and not out.lstrip().startswith("{")
+    assert cli.main(["--root", str(tmp_path), "set-status", "--wo", "9", "--status", "done"]) == 1
+    assert cli.main(["--root", str(tmp_path), "doctor"]) == 0
+    assert "Verdict:  ok" in capsys.readouterr().out

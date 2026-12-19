@@ -425,8 +425,8 @@ def test_init_update_preserves_domain_notes_and_work_orders(tmp_path):
 
     # Simulate user adding custom domain prose in `### 1.x core` and marking Work Order 1 DONE + adding WO 2
     customized = original.replace(
-        "Core symbols: `orphan_function`\n\nTODO: what this domain is for, in two sentences, plus the invariants a refactor must not break.",
-        "Core symbols: `orphan_function`\n\nCustom architecture note for core domain that must survive `--update`.",
+        "Core symbols: `orphan_function` (never called)\n\nTODO: what this domain is for, in two sentences, plus the invariants a refactor must not break.",
+        "Core symbols: `orphan_function` (never called)\n\nCustom architecture note for core domain that must survive `--update`.",
     ).replace(
         "Work Order 1 — ⬜ OPEN (Complete the architecture doc):",
         "Work Order 1 — ✅ DONE (Complete the architecture doc):\n\nWork Order 2 — 🚧 IN PROGRESS (Combat wiring): connect dispatcher.",

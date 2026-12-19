@@ -137,6 +137,7 @@ def set_status(root: Path, conn, wo: int, status: str,
             "reason": f"Work Order {wo} is not in any local documentation file. "
                       "Run `atlas publish` first or add the line manually.",
             "source": "local",
+            "not_found": True,
         }
 
     path, text, match = found
@@ -342,6 +343,7 @@ def set_task_status(root: Path, conn, task: str, status: str,
             "verified": False,
             "reason": f"Checkbox task matching '{task}'{scope_note} is not in any local documentation file.{hint_note}",
             "source": "local",
+            "not_found": True,
         }
         if hints:
             res_missing["open_tasks_hint"] = hints

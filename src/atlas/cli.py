@@ -107,6 +107,78 @@ def _pairs(raw: list[str]) -> dict:
     return result
 
 
+def _print_write_result(result: dict, as_json: bool) -> None:
+    """Human-readable outcome of publish / set-status (`--json` keeps the raw payload)."""
+    if as_json:
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+        return
+    if result.get("refused"):
+        print(result.get("refusal") or "Refused.")
+        return
+    prefix = "[dry-run] " if result.get("dry_run") else ""
+    if result.get("before") and result.get("after"):
+        print(f"{prefix}{result['before']}  ->  {result['after']}")
+    elif result.get("changed") or result.get("dry_run"):
+        target = f"Work Order {result['wo']}" if result.get("wo") is not None else "Entry"
+        print(f"{prefix}{target} -> {result.get('status', 'written')}")
+    else:
+        print(result.get("reason") or "Nothing changed.")
+    if result.get("path"):
+        print(f"  in {result['path']}")
+    verify = result.get("verify") or {}
+    if verify.get("checked"):
+        print(f"  Wiring: {verify['checked']} symbol(s) checked, all wired")
+    if result.get("changed") and not result.get("dry_run"):
+        print("  verified (read back from the file)" if result.get("verified")
+              else "  NOT verified: could not read the change back")
+    for warning in (result.get("warning"),
+                    None if result.get("not_found") else verify.get("warning")):
+        if warning:
+            print(f"  ! {warning}")
+
+
+def _print_init(report: dict) -> None:
+    prefix = "[dry-run] would create" if report.get("dry_run") else "Created"
+    created = report.get("would_create") if report.get("dry_run") else report.get("created")
+    print(f"atlas init in {report.get('root')}")
+    print(f"  Scanned {report.get('files_scanned', 0)} source files in "
+          f"{report.get('domains', 0)} domain(s); {report.get('unwired', 0)} unwired function(s) "
+          f"over 15 lines, {report.get('hotspots', 0)} hotspot(s)")
+    for label, items in ((prefix, created), ("Updated", report.get("updated")),
+                         ("Kept (already existed)", report.get("kept"))):
+        if items:
+            print(f"  {label}: {', '.join(items)}")
+    if "indexed" in report:
+        lint = report.get("lint") or {}
+        print(f"  Indexed {report['indexed']} sections; "
+              f"{lint.get('issues', 0)} issue(s) in atlas-managed docs")
+    if report.get("next_steps"):
+        print("\nNext:")
+        for step in report["next_steps"]:
+            print(f"  {step}")
+
+
+def _print_doctor(payload: dict) -> None:
+    print(f"Root:     {payload.get('active_root') or payload.get('root')}")
+    print(f"Index:    {payload.get('docs', 0)} docs, {payload.get('sections', 0)} sections"
+          f" (last indexed {payload.get('last_index') or 'never'})")
+    if payload.get("synced_gdocs"):
+        print(f"Google:   {payload['synced_gdocs']} synced doc(s), last sync "
+              f"{payload.get('last_sync') or 'never'}"
+              + (f" — error: {payload['last_sync_error']}" if payload.get("last_sync_error") else ""))
+    monitored = len(payload.get("wo_symbols") or {})
+    print(f"Wiring:   {monitored} work order(s) monitored, "
+          f"{len(payload.get('attachment_regressions') or [])} regression(s)")
+    for item in payload.get("attachment_regressions") or []:
+        print(f"  ✗ {item}")
+    if payload.get("work_orders_without_symbols"):
+        print("  Done without recorded symbols (unmonitored): WO "
+              + ", ".join(str(w) for w in payload["work_orders_without_symbols"]))
+    if payload.get("warning"):
+        print(f"! {payload['warning']}")
+    print(f"Verdict:  {payload.get('verdict', '?')}")
+
+
 def build_parser() -> argparse.ArgumentParser:
     # --root/--json apply both globally AND after the subcommand ('atlas serve --root X'
     # is the most natural invocation for MCP clients). SUPPRESS prevents the
@@ -402,7 +474,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Error: {error}", file=sys.stderr)
             return 1
 
-        print(json.dumps(result, ensure_ascii=False, indent=2))
+        _print_write_result(result, as_json)
         if result.get("refused"):
             return 1
         if result.get("dry_run"):
@@ -458,8 +530,8 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Error: {error}", file=sys.stderr)
             return 1
 
-        print(json.dumps(result, ensure_ascii=False, indent=2))
-        if result.get("refused"):
+        _print_write_result(result, as_json)
+        if result.get("refused") or result.get("not_found") or result.get("candidates"):
             return 1
         if result.get("dry_run") or result.get("changed") is False:
             return 0
@@ -546,10 +618,14 @@ def main(argv: list[str] | None = None) -> int:
         # "write nothing": opening the index would create .atlas/index.sqlite.
         from . import bootstrap
 
-        print(json.dumps(bootstrap.init_project(
+        report = bootstrap.init_project(
             root, out=args.out, force=args.force, dry_run=True,
             update=args.update, hook=args.hook,
-        ), ensure_ascii=False, indent=2))
+        )
+        if as_json:
+            print(json.dumps(report, ensure_ascii=False, indent=2))
+        else:
+            _print_init(report)
         return 0
 
     conn = open_index(root)
@@ -588,7 +664,10 @@ def main(argv: list[str] | None = None) -> int:
             "issues": lint_result.get("managed_issues", 0),
             "discovered": lint_result.get("discovered_issues", 0),
         }
-        print(json.dumps(report, ensure_ascii=False, indent=2))
+        if as_json:
+            print(json.dumps(report, ensure_ascii=False, indent=2))
+        else:
+            _print_init(report)
         # Return 0 only when atlas-managed documents are clean.
         return 0 if lint_result.get("ok") else 1
     elif args.command == "where":
@@ -750,7 +829,10 @@ def main(argv: list[str] | None = None) -> int:
             *(["wiring check failed to run"] if payload.get("verify_error") else []),
         ]
         payload["verdict"] = "ok" if not problems else "problems: " + "; ".join(problems)
-        _emit(json.dumps(payload, ensure_ascii=False), as_json)
+        if as_json:
+            print(json.dumps(payload, ensure_ascii=False, indent=2))
+        else:
+            _print_doctor(payload)
         if problems:
             return 1
     elif args.command == "check":

@@ -612,8 +612,8 @@ def _attachment_gate(root: Path, wo: int | None, status: str,
                 "ok": True,
                 "warning": (
                     "Acceptance without wiring check: no symbols verified. "
-                    "Add symbols for completed work orders to .atlas/wo-symbols.yml "
-                    "so later regressions can be detected."
+                    "Pass verify_symbols=[...] (or plan the work order with symbols) "
+                    "so this and later regressions are checked."
                 ),
             }
         }, ""
@@ -1096,7 +1096,13 @@ def set_status(
 
     if task and str(task).strip():
         task_str = str(task).strip()
-        gate, refusal = _attachment_gate(root, None, norm_status, verify_symbols, dry_run)
+        # A step is not an acceptance: check wiring only for symbols passed
+        # explicitly. Otherwise every ticked step warned "no symbols verified",
+        # even when the work order had registered symbols for its closing.
+        gate, refusal = (
+            _attachment_gate(root, None, norm_status, verify_symbols, dry_run)
+            if verify_symbols else ({}, "")
+        )
         if refusal:
             audit.log(root, "set_status_refused", wo=wo, task=task, status=norm_status,
                       symbols=[e["symbol"] for e in gate["verify"].get("failed", [])],
@@ -1167,45 +1173,46 @@ def set_status(
 
     # Flipping a work order to ✅ is also an acceptance — run the same gate as above.
     gate, refusal = _attachment_gate(root, wo, norm_status, verify_symbols, dry_run)
-    if refusal:
-        audit.log(root, "set_status_refused", wo=wo, status=norm_status,
-                  symbols=[e["symbol"] for e in gate["verify"].get("failed", [])],
-                  refused=True, written=False, verified=False)
-        return {
-            "changed": False,
-            "refused": True,
-            "refusal": refusal,
-            "wo": int(wo),
-            "status": norm_status,
-            **gate,
-        }
 
     items = status_mod.extract_work_orders(conn)
     current = next((item for item in items if item["wo"] == int(wo)), None)
 
     # Unchecked steps gate: if a Work Order defines `- [ ]` steps, all steps must
     # be checked off before the Work Order itself can be marked `done`.
+    open_steps: list[str] = []
     if norm_status == "done" and current is not None and not dry_run:
         open_steps = [s["text"] for s in (current.get("steps") or []) if not s.get("done")]
+
+    if refusal or open_steps:
+        # Name every blocker at once: refusing on wiring first and on open
+        # steps only after the next attempt cost a new user two round trips.
+        parts = [refusal] if refusal else []
         if open_steps:
-            refusal_msg = (
+            parts.append(
                 f"Acceptance refused — Work Order {int(wo)} still has "
                 f"{len(open_steps)} open step(s):\n"
                 + "\n".join(f"  ✗ [ ] {step}" for step in open_steps)
                 + "\n\nComplete and check off each step (`atlas_set_status(task=..., status='done')`) "
                 "before marking the Work Order done."
             )
-            audit.log(root, "set_status_refused", wo=wo, status=norm_status,
-                      open_steps=open_steps, refused=True, written=False, verified=False)
-            return {
-                "changed": False,
-                "refused": True,
-                "refusal": refusal_msg,
-                "wo": int(wo),
-                "status": norm_status,
-                "open_steps": open_steps,
-                **gate,
-            }
+        log_extra: dict = {}
+        if refusal:
+            log_extra["symbols"] = [e["symbol"] for e in gate["verify"].get("failed", [])]
+        if open_steps:
+            log_extra["open_steps"] = open_steps
+        audit.log(root, "set_status_refused", wo=wo, status=norm_status,
+                  refused=True, written=False, verified=False, **log_extra)
+        response = {
+            "changed": False,
+            "refused": True,
+            "refusal": "\n\n".join(parts),
+            "wo": int(wo),
+            "status": norm_status,
+            **gate,
+        }
+        if open_steps:
+            response["open_steps"] = open_steps
+        return response
 
     # Local-first Single Source of Truth: update local Markdown (`docs/ARCHITECTURE.md`)
     # directly when local docs exist and Google Docs write-mirroring is not opted in.
@@ -1805,7 +1812,8 @@ def plan(
     block_lines = [header] + [f"- [ ] {step}" for step in clean_steps]
     block = "\n".join(block_lines)
 
-    result = localwrite.publish(root, conn, wo_num, block, section, dry_run=dry_run)
+    result = localwrite.publish(root, conn, wo_num, block, section, dry_run=dry_run,
+                                action="plan")
     if not dry_run and result.get("verified"):
         if verify_symbols:
             verify.record_wo_symbols(root, wo_num, verify_symbols)

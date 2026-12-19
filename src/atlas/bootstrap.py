@@ -679,9 +679,12 @@ def generate_architecture_skeleton(scan: dict, project: str = "") -> str:
         files_count = len(bucket["files"])
         subproject = bucket.get("subproject", "")
         marker = f" · **sub-project** `{subproject}`" if subproject else ""
-        lines.append(f"### 1.{index} {domain} — {files_count} "
-                     f"{'file' if files_count == 1 else 'files'}, "
-                     f"~{bucket['tokens']:,} tokens  [{slug}]{marker}")
+        # Counts stay out of the heading: they change with every code edit, and
+        # the heading is the anchor agents re-read with atlas_read().
+        lines.append(f"### 1.{index} {domain} [{slug}]{marker}")
+        lines.append("")
+        lines.append(f"_{files_count} {'file' if files_count == 1 else 'files'}, "
+                     f"~{bucket['tokens']:,} tokens_")
         lines.append("")
         lines.append("Files (by size):")
         lines.append("")
@@ -733,7 +736,7 @@ def generate_architecture_skeleton(scan: dict, project: str = "") -> str:
             lines.append(f"- `{item['symbol']}` in `{item['path']}:{item['line']}` "
                          f"({item['lines']} lines)")
     else:
-        lines.append("Every function over 15 lines is used somewhere.")
+        lines.append("No unwired function over 15 lines found (shorter ones are not checked).")
     lines.append("")
 
     lines += [
@@ -752,7 +755,8 @@ def generate_architecture_skeleton(scan: dict, project: str = "") -> str:
 
 
 _DOMAIN_HEADING_RE = re.compile(
-    r"^###\s+1\.\d+\s+(?P<domain>[^\n—]+?)\s+—[^\n]*?(?:\[(?P<slug>[a-z0-9-]+)\])?[^\n]*$",
+    # New form `### 1.1 shop [shop]`, old form `### 1.1 shop — 4 files, ~456 tokens  [shop]`.
+    r"^###\s+1\.\d+\s+(?P<domain>[^\n—\[]+?)\s+(?:—[^\n\[]*?)?(?:\[(?P<slug>[a-z0-9-]+)\])?[^\n]*$",
     re.MULTILINE,
 )
 
@@ -776,6 +780,8 @@ def _extract_domain_notes(existing_text: str) -> dict[str, str]:
         for line in block.splitlines():
             stripped = line.strip()
             if stripped == "Files (by size):":
+                continue
+            if re.match(r"^_\d+ files?, ~[\d,]+ tokens_$", stripped):
                 continue
             if stripped.startswith("- `") and (" lines, ~" in stripped or " line, ~" in stripped):
                 continue

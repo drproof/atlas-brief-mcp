@@ -872,6 +872,7 @@ def render(
     limit: int = 20,
     with_usage: bool = False,
     include_body: bool = False,
+    for_agent: bool = False,
 ) -> str:
     from . import verify
 
@@ -936,7 +937,7 @@ def render(
     # Always include wiring info. Costs two lines and prevents WO 8.
     wiring = (
         f"Wiring: {usage['call_count']} call(s), "
-        f"{usage['ref_count']} reference(s) (signal/Callable/.tscn)"
+        f"{usage['ref_count']} reference(s) (passed or bound by name)"
     )
     if usage["test_count"]:
         wiring += f"; {usage['test_count']} in tests (not counted)"
@@ -949,7 +950,7 @@ def render(
         lines.append("")
         lines.append(
             f"⚠ '{symbol}' is defined, but NEVER called or bound — "
-            "neither via `name(`, via signal Callable, via `call(\"...\")` nor in a .tscn."
+            "no `name(` call, and not passed or bound by name anywhere."
         )
         if usage["test_count"]:
             lines.append(
@@ -958,7 +959,7 @@ def render(
         lines.append("  An implementation without a caller is dead code.")
     elif usage["call_count"] == 0 and usage["ref_count"] > 0:
         lines.append(
-            "  (no direct call, but bound — signals/Callables count as wiring)"
+            "  (no direct call, but passed or bound by name — that counts as wiring)"
         )
 
     if with_usage and total:
@@ -978,6 +979,7 @@ def render(
         for hit in usage["tests"]:
             lines.append(f"  {hit['path']}:{hit['line']}  {hit['text']}")
 
-    lines.append("")
-    lines.append("_Read signatures and match lines only, not full files._")
+    if for_agent:
+        lines.append("")
+        lines.append("_Read signatures and match lines only, not full files._")
     return "\n".join(lines)

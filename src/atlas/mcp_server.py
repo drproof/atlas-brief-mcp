@@ -1004,7 +1004,8 @@ def atlas_code_find(
     root, _ = _fresh()
     from . import code as code_mod
 
-    return code_mod.render(root, symbol, limit=limit, with_usage=usage, include_body=include_body)
+    return code_mod.render(root, symbol, limit=limit, with_usage=usage, include_body=include_body,
+                           for_agent=True)
 
 
 @mcp.tool(

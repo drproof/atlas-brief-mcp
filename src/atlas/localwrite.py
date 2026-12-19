@@ -411,7 +411,7 @@ def set_task_status(root: Path, conn, task: str, status: str,
 
 
 def publish(root: Path, conn, wo: int, line: str, section: str,
-            dry_run: bool = False) -> dict:
+            dry_run: bool = False, action: str = "publish") -> dict:
     """Append a work order line to local documentation."""
     from . import audit, indexer
 
@@ -463,7 +463,7 @@ def publish(root: Path, conn, wo: int, line: str, section: str,
 
     indexer.index_file(conn, root, path)
     conn.commit()
-    audit.log(root, "publish", wo=wo, line=first_line, source="local",
+    audit.log(root, action, wo=wo, line=first_line, source="local",
               path=payload["path"], verified=verified)
     return payload
 

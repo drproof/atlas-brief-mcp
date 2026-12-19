@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import json
 
 from atlas import bootstrap, indexer, lint as lint_mod
@@ -446,7 +447,8 @@ def test_init_update_preserves_domain_notes_and_work_orders(tmp_path):
 
     updated = arch.read_text(encoding="utf-8")
     assert "Custom architecture note for core domain that must survive `--update`." in updated
-    assert "net — 1 file" in updated
+    assert re.search(r"^### 1\.\d+ net \[net\]$", updated, re.M)
+    assert "_1 file, ~" in updated
     assert "connect_server" in updated
     assert "Work Order 1 — ✅ DONE (Complete the architecture doc):" in updated
     assert "Work Order 2 — 🚧 IN PROGRESS (Combat wiring): connect dispatcher." in updated

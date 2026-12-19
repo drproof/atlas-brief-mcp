@@ -118,7 +118,8 @@ def render(root, limit: int = 20) -> str:
     for entry in entries:
         stamp = str(entry.get("ts", ""))[:16].replace("T", " ")
         tool = str(entry.get("tool", "?"))
-        verdict = "ok" if entry.get("verified") else "NOT VERIFIED"
+        verdict = ("refused" if entry.get("refused")
+                   else "ok" if entry.get("verified") else "NOT VERIFIED")
         target = (
             entry.get("sheet")
             # `publish` writes `document`, not `document_name` — otherwise
@@ -129,5 +130,7 @@ def render(root, limit: int = 20) -> str:
         )
         detail = entry.get("wo") or entry.get("row") or ""
         note = f"{target} {detail}".strip()
-        rows.append(f"{stamp}  {tool:<14} {verdict:<18} {note[:70]}")
-    return "\n".join(rows)
+        rows.append((stamp, tool, verdict, note[:70]))
+    width = max(len(tool) for _, tool, _, _ in rows)
+    return "\n".join(f"{stamp}  {tool:<{width}}  {verdict:<12}  {note}"
+                     for stamp, tool, verdict, note in rows)

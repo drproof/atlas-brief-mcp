@@ -65,3 +65,46 @@ def test_cli_text_shows_a_weak_match(tmp_path, capsys):
     cli.main(["--root", str(tmp_path), "where", "How are refunds and loyalty points handled?"])
     out = capsys.readouterr().out
     assert "Refunds" in out and "⚠" in out
+
+
+def test_generated_domain_heading_has_no_counts(tmp_path):
+    """Counts change with every code edit; in the heading they broke the anchor."""
+    (tmp_path / "shop").mkdir()
+    (tmp_path / "shop" / "pricing.py").write_text("def price(x):\n    return x\n", encoding="utf-8")
+    bootstrap.init_project(tmp_path)
+    text = (tmp_path / "docs" / "ARCHITECTURE.md").read_text(encoding="utf-8")
+    heading = next(line for line in text.splitlines() if line.startswith("### 1."))
+    assert "tokens" not in heading and "file" not in heading
+    assert "_1 file, ~" in text
+
+
+def test_old_domain_headings_still_keep_their_notes_on_update():
+    old = ("## 1. Domains\n\n### 1.1 shop — 4 files, ~456 tokens  [shop]\n\n"
+           "Files (by size):\n\n- `shop/a.py` — 10 lines, ~50 tokens\n\nMy note.\n\n## 2. Risks\n")
+    notes = bootstrap._extract_domain_notes(old)
+    assert notes["shop"] == "My note."
+
+
+def test_brief_numbers_its_parts_without_gaps(tmp_path):
+    import re
+
+    from atlas import brief, indexer
+
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "combat.md").write_text(
+        "# Combat\n\n## Damage calculation\n\nDamage = attack - armor.\n", encoding="utf-8")
+    conn = indexer.open_index(tmp_path)
+    indexer.refresh(conn, tmp_path)
+    text = brief.build(conn, tmp_path, goal="damage calculation")
+    numbers = [int(n) for n in re.findall(r"^## (\d+)\. ", text, re.M)]
+    assert numbers == list(range(1, len(numbers) + 1))
+
+
+def test_log_names_plan_and_refusals(tmp_path):
+    from atlas import audit
+
+    audit.log(tmp_path, "plan", wo=2, verified=True)
+    audit.log(tmp_path, "set_status_refused", wo=2, refused=True, verified=False)
+    lines = audit.render(tmp_path).splitlines()
+    assert "plan" in lines[0] and "refused" in lines[1]
+    assert lines[0].index(" ok ") == lines[1].index(" refused ")  # aligned columns

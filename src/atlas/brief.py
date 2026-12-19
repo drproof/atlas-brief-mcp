@@ -321,8 +321,12 @@ def build(
     sections: list[str] = []
     doc_ids: set[str] = set()
     file_hits: list[str] = []
+    shown: set[tuple[str, str]] = set()
     for hit in selected:
         base = hit["anchor"].split("~")[0]
+        if (hit["path"], hit["heading"]) in shown:
+            continue  # the same section reached through two anchors
+        shown.add((hit["path"], hit["heading"]))
         payload = json.loads(search_mod.read(conn, base, max_chars=min(SECTION_CHARS, max(300, budget))))
         budget -= payload["chars"]
         doc_ids.add(hit["doc_id"])
@@ -471,6 +475,15 @@ def build(
         "> instead of opening the whole documentation file.",
         "",
     ])
+
+    # Number the parts in order: optional parts (guardrails, work order) left
+    # gaps like 1, 2, 4.
+    number = 0
+    for index, line in enumerate(lines):
+        heading = re.match(r"^## \d+\. ", line)
+        if heading:
+            number += 1
+            lines[index] = f"## {number}. " + line[heading.end():]
 
     text = "\n".join(lines)
     if len(text) > max_chars * 2:

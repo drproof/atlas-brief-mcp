@@ -50,8 +50,11 @@ def auto_questions(conn: sqlite3.Connection, limit: int = 8) -> list[str]:
     Deliberately picks the longest sections: they hold the most information,
     which is where a full-text read hurts the most.
     """
+    # Skip the document atlas generates itself (docs/ARCHITECTURE.md): its
+    # headings ("1.1 shop [shop]") are not questions anyone asks, and
+    # measuring atlas on its own output flatters it.
     rows = conn.execute(
-        "SELECT heading FROM sections "
+        "SELECT heading FROM sections WHERE path NOT LIKE '%ARCHITECTURE.md' "
         "ORDER BY LENGTH(body) DESC LIMIT ?", (limit * 3,)
     ).fetchall()
     questions: list[str] = []
@@ -280,8 +283,8 @@ def render(payload: dict, limit: int = 12) -> str:
 
     lines += [
         "-" * 72,
-        f"{'Total':<46} {payload['naive_total']:>9,} {payload['atlas_total']:>7,} "
-        f"{payload['saved'] * 100:>6.0f}%",
+        f"{'Total (answered questions only)':<46} {payload['naive_total']:>9,} "
+        f"{payload['atlas_total']:>7,} {payload['saved'] * 100:>6.0f}%",
         "",
         f"{payload['answered']}/{payload['questions']} answered"
         + (f", {payload['missed']} without a hit" if payload["missed"] else "")

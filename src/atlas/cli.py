@@ -578,6 +578,11 @@ def main(argv: list[str] | None = None) -> int:
         # on unrelated legacy doc issues in any repo with existing docs.
         lint_result = json.loads(lint_mod.lint(conn, managed=bootstrap.load_managed(root)))
         report["indexed"] = indexed.get("sections", indexed)
+        report["next_steps"] = [
+            "Restart your MCP client (it reads .mcp.json) or add the server as shown in the README.",
+            "atlas status        # work orders from docs/ARCHITECTURE.md",
+            'atlas where "<a question about your docs>"',
+        ]
         report["lint"] = {
             "sections": lint_result.get("sections"),
             "issues": lint_result.get("managed_issues", 0),
@@ -592,8 +597,11 @@ def main(argv: list[str] | None = None) -> int:
         _emit(search_mod.search(conn, args.query, k=args.k, doc=args.doc,
                                 synonyms=args.synonym), as_json)
     elif args.command == "read":
-        _emit(search_mod.read(conn, args.anchor, offset=args.offset,
-                             max_chars=args.max_chars), as_json)
+        payload = search_mod.read(conn, args.anchor, offset=args.offset,
+                                  max_chars=args.max_chars)
+        _emit(payload, as_json)
+        if "error" in json.loads(payload):
+            return 1
     elif args.command == "outline":
         _emit(search_mod.outline(conn, doc=args.doc, max_chars=8000), as_json)
     elif args.command == "tasks":
@@ -735,7 +743,16 @@ def main(argv: list[str] | None = None) -> int:
         except Exception as error:  # empty/None index — diagnostics must never crash
             payload["attachment_regressions"] = []
             payload["verify_error"] = str(error)
+        problems = [
+            *(["no documents indexed"] if not payload.get("docs") else []),
+            *([f"{len(payload['attachment_regressions'])} wiring regression(s)"]
+              if payload.get("attachment_regressions") else []),
+            *(["wiring check failed to run"] if payload.get("verify_error") else []),
+        ]
+        payload["verdict"] = "ok" if not problems else "problems: " + "; ".join(problems)
         _emit(json.dumps(payload, ensure_ascii=False), as_json)
+        if problems:
+            return 1
     elif args.command == "check":
         from . import verify
 
@@ -755,14 +772,14 @@ def main(argv: list[str] | None = None) -> int:
     elif args.command == "code":
         from . import code as code_mod
 
+        found = code_mod.find(root, args.symbol, limit=args.limit, include_body=args.body)
         if as_json:
-            print(json.dumps(
-                code_mod.find(root, args.symbol, limit=args.limit, include_body=args.body),
-                ensure_ascii=False, indent=2,
-            ))
+            print(json.dumps(found, ensure_ascii=False, indent=2))
         else:
             print(code_mod.render(root, args.symbol, limit=args.limit,
                                   with_usage=args.usage, include_body=args.body))
+        if not found:
+            return 1
     return 0
 
 

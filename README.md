@@ -63,7 +63,7 @@ That check runs **before** any network or filesystem write, so it costs nothing 
 
 All numbers below were measured with `atlas measure` on a real production project (5-tab specification document, 124 sections, 218 source files) — no synthetic estimates.
 
-> **Read these numbers fairly.** The baseline is reading whole files. A careful agent with targeted `Grep` + partial reads lands somewhere in between, and the default questions are derived from section headings, which favours the index. The table does not include atlas's own fixed cost: the tool definitions plus instructions sit in **every session**, whether a question is asked or not — ~6,900 tokens for all 16 tools, ~5,700 by default in a project without spreadsheets, ~5,000 with `ATLAS_TOOLS=core` (see [Tool profiles](#tool-profiles)). `atlas measure` prints that cost for your project and the number of questions after which it pays for itself (≈17 on the small demo project; far fewer on large doc sets). Run `atlas measure --questions` with your own questions for a number that applies to you.
+> **Read these numbers fairly.** The baseline is reading whole files. A careful agent with targeted `Grep` + partial reads lands somewhere in between, and the default questions are derived from section headings, which favours the index. The table does not include atlas's own fixed cost: the tool definitions plus instructions sit in **every session**, whether a question is asked or not — ~7,100 tokens for all 16 tools, ~5,900 by default in a project without spreadsheets, ~5,200 with `ATLAS_TOOLS=core` (see [Tool profiles](#tool-profiles)). `atlas measure` prints that cost for your project and the number of questions after which it pays for itself (≈18 on the small demo project; far fewer on large doc sets). Run `atlas measure --questions` with your own questions for a number that applies to you.
 
 | Task | Naive File Read (`Read` / `Grep`) | With `atlas` (SQLite FTS5 + AST/Regex) | Token Reduction |
 |---|---:|---:|---:|
@@ -200,9 +200,20 @@ atlas check                                                      # CI / pre-comm
 
 ---
 
-### Synonyms (`atlas-aliases.yml`)
+### Synonyms: per question (`synonyms=[...]`) and per project (`atlas-aliases.yml`)
 
-Search is lexical (BM25), so it cannot know that *power* means *energy* in your docs. When `atlas_where` answers with `"confidence": "low"`, the docs usually use another word. Teach it once, in a file you commit:
+Search is lexical (BM25), so it cannot know that *power* means *energy* in your docs. The agent calling atlas can. `atlas_where` and `atlas_search` accept the words the docs might use instead:
+
+```text
+atlas_where("How does power work on board?", synonyms=["energy", "fuse"])
+atlas where "Wie funktioniert der Strom an Bord?" -s Energie -s Sicherung      # CLI
+```
+
+A section that contains a synonym counts as covering the missing question word, and a heading that names one ranks higher. Without synonyms, ranking is unchanged. The server instructions tell agents to retry with synonyms when a result comes back `"confidence": "low"` or with a heading that does not fit, and if it is *still* weak, the hint says the docs may not cover the topic at all.
+
+Measured on 24 real questions with known answers across three projects (16 German questions on two game design repos, 8 English questions on atlas itself, of which 5 are deliberately not covered by the docs): 19 correct without synonyms, 21 with synonyms on the first call. The two gains are exactly the cases plain search answered *confidently wrong* ("Strom" → weapons section, "verloren" → audio QA doc), which a low-confidence retry alone cannot catch. One question got worse ("Angriff" + "Kampf" → the audio doc's combat section).
+
+For words that come up again and again, teach the project once, in a file you commit:
 
 ```yaml
 # atlas-aliases.yml (project root, versioned with Git)
@@ -212,7 +223,7 @@ aliases:
   lost: [defeat]
 ```
 
-Each key adds its targets to any query containing it. The legacy location `.atlas/aliases.yml` is still read, but it lives in the git-ignored cache and cannot be shared.
+Each key adds its targets to any query containing it — no agent has to guess them again. The legacy location `.atlas/aliases.yml` is still read, but it lives in the git-ignored cache and cannot be shared.
 
 ## 🔌 MCP Client Setup
 
@@ -266,16 +277,16 @@ Every exposed tool costs context in every session, so `atlas serve` only offers 
 
 | `ATLAS_TOOLS` | Tools served | Fixed cost* |
 |---|---|---:|
-| `auto` (default) | All except the 3 spreadsheet tools — those appear once a Google Sheet is synced | ~5,700 tokens |
-| `core` | Lookup + wiring gate only: `where`, `search`, `read`, `outline`, `code_find`, `status`, `set_status`, `publish`, `plan`, `brief` | ~5,000 tokens |
-| `all` | All 16 | ~6,900 tokens |
+| `auto` (default) | All except the 3 spreadsheet tools — those appear once a Google Sheet is synced | ~5,900 tokens |
+| `core` | Lookup + wiring gate only: `where`, `search`, `read`, `outline`, `code_find`, `status`, `set_status`, `publish`, `plan`, `brief` | ~5,200 tokens |
+| `all` | All 16 | ~7,100 tokens |
 
 <sub>*Tool schemas + server instructions, measured on the demo project. Set it like `ATLAS_ROOT` in the `env` block of your MCP config.</sub>
 
 | Category | Tool | Purpose |
 |---|---|---|
-| **Read & Search** | `atlas_where` | Fast topic → file, line, heading & section anchor (~60 tokens); flags `confidence: low` when the best section holds less than half of the question's specific words |
-| **Read & Search** | `atlas_search` | Full-text BM25 search across all sections (EN + DE stop words & umlaut folding) |
+| **Read & Search** | `atlas_where` | Fast topic → file, line, heading & section anchor (~60 tokens); flags `confidence: low` when the best section holds less than half of the question's specific words; optional `synonyms` for the docs' wording |
+| **Read & Search** | `atlas_search` | Full-text BM25 search across all sections (EN + DE stop words & umlaut folding, optional `synonyms`) |
 | **Read & Search** | `atlas_read` | Read a single section by anchor (`offset` / `max_chars` budget control) |
 | **Read & Search** | `atlas_outline` | Full table of contents across all indexed documents (or one `doc`) |
 | **Read & Search** | `atlas_links` | Section cross-references, tags, sibling sections, and linked `implements:` code files |
@@ -364,11 +375,11 @@ atlas measure --questions my-questions.txt    # One question per line
 ## 🧪 Automated Tests
 
 ```bash
-uv run pytest -q                                           # 298 unit & integration tests (offline, no Google libraries needed)
+uv run pytest -q                                           # 303 unit & integration tests (offline, no Google libraries needed)
 uv run python scripts/smoke_mcp.py --root examples/demo    # End-to-end JSON-RPC MCP smoke test
 ```
 
-All 298 tests run completely offline, with or without the `[google]` extra installed. Every Google Docs & Sheets interaction is tested against deterministic fakes — including edge cases where the API swallows a write or lags on export.
+All 303 tests run completely offline, with or without the `[google]` extra installed. Every Google Docs & Sheets interaction is tested against deterministic fakes — including edge cases where the API swallows a write or lags on export.
 
 ## 📄 License
 

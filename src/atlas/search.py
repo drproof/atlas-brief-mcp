@@ -59,8 +59,16 @@ def run_search(
     query: str,
     k: int = 5,
     doc: str | None = None,
+    synonyms: list[str] | None = None,
 ) -> list[dict[str, Any]]:
-    match = build_match(query)
+    """BM25 search; `synonyms` are alternative words the caller expects the docs to use.
+
+    Lexical search cannot know that "power" is called "energy" in the docs, but
+    the agent calling atlas can. Synonyms widen the match and may stand in for
+    question words that the section does not contain (see `_coverage`).
+    """
+    synonyms = [str(item).strip() for item in (synonyms or []) if str(item).strip()]
+    match = build_match(" ".join([query, *synonyms]))
     if not match:
         return []
 
@@ -77,8 +85,9 @@ def run_search(
     # hide: for terms that appear only there ('Kriegshorn'), they remain useful.
     log_penalties = _log_penalty(conn, rows)
 
-    wanted = terms(query)
+    wanted = terms(" ".join([query, *synonyms]))
     groups = _specific_groups(conn, _term_groups(query))
+    synonym_groups = [group for group in (terms(item) for item in synonyms) if group]
     # Include hyphen-split parts, de-digraphed umlauts ('ruestungs' -> 'rustung'),
     # and Fugen-stripped stems for the heading boost.
     wanted_parts: set[str] = set()
@@ -98,11 +107,16 @@ def run_search(
     for row in rows:
         if doc and row["doc_id"] != doc:
             continue
-        coverage = _coverage(groups, row)
+        coverage = _coverage(groups, row, synonym_groups)
         score = float(row["score"])  # bm25 is negative: smaller = better
         heading_folded = fold(row["heading"]) + " " + fold_fts(row["heading"])
         if any(part in heading_folded for part in wanted_parts):
             score *= 1.5
+            # Synonyms are the caller's explicit guess at the docs' wording: a
+            # heading that uses them ("Energie- & Sicherungs-System" for "Strom")
+            # is the likeliest answer. Without synonyms ranking is unchanged.
+            named = sum(1 for group in synonym_groups if _group_in(group, heading_folded))
+            score *= 1 + 0.35 * named
         if row["level"] == 2:
             score *= 1.1
         # Table-of-contents lines ('Tab 1 … Tab 2 …') list every keyword in the
@@ -164,22 +178,25 @@ def _specific_groups(conn: sqlite3.Connection, groups: list[list[str]]) -> list[
         return groups
     if total < 10:
         return groups
-    specific: list[list[str]] = []
-    for group in groups:
-        share = 0.0
-        for variant in group:
-            for form in {variant, fold_fts(variant)}:
-                row = conn.execute(
-                    "SELECT doc FROM fts_vocab WHERE term=?", (form,)
-                ).fetchone()
-                if row:
-                    share = max(share, row[0] / total)
-        if share <= GENERIC_SHARE:
-            specific.append(group)
+    specific = [group for group in groups if _doc_count(conn, group) / total <= GENERIC_SHARE]
     return specific or groups
 
 
-def _coverage(groups: list[list[str]], row) -> float:
+def _doc_count(conn: sqlite3.Connection, group: list[str]) -> int:
+    """Number of sections containing any variant of this question word (0 = not in the docs)."""
+    best = 0
+    for variant in group:
+        for form in {variant, fold_fts(variant)}:
+            try:
+                row = conn.execute("SELECT doc FROM fts_vocab WHERE term=?", (form,)).fetchone()
+            except sqlite3.Error:
+                return 1
+            if row:
+                best = max(best, int(row[0]))
+    return best
+
+
+def _coverage(groups: list[list[str]], row, synonym_groups: list[list[str]] | None = None) -> float:
     """Share of the question's words that actually occur in this section (0.0–1.0).
 
     BM25 always ranks *something* first; a section matching one generic word of
@@ -191,16 +208,22 @@ def _coverage(groups: list[list[str]], row) -> float:
         return 1.0
     text = " ".join(str(row[key] or "") for key in ("heading", "breadcrumb", "body"))
     hay = fold(text) + " " + fold_fts(text)
-    found = 0
-    for group in groups:
-        stems: set[str] = set()
-        for term in group:
-            stems |= {term, _de_digraph(term)}
-            stems |= {part for part in term.split("-") if len(part) >= 3}
-        stems |= {stem[: max(4, len(stem) - 2)] for stem in list(stems) if len(stem) > 5}
-        if any(stem and stem in hay for stem in stems):
-            found += 1
+    found = sum(1 for group in groups if _group_in(group, hay))
+    # Each synonym the section contains may stand in for one missing word:
+    # "Strom" is absent, but the caller said the docs might say "Energie".
+    if synonym_groups and found < len(groups):
+        present = sum(1 for group in synonym_groups if _group_in(group, hay))
+        found = min(len(groups), found + present)
     return round(found / len(groups), 2)
+
+
+def _group_in(group: list[str], hay: str) -> bool:
+    stems: set[str] = set()
+    for term in group:
+        stems |= {term, _de_digraph(term)}
+        stems |= {part for part in term.split("-") if len(part) >= 3}
+    stems |= {stem[: max(4, len(stem) - 2)] for stem in list(stems) if len(stem) > 5}
+    return any(stem and stem in hay for stem in stems)
 
 
 WEAK_COVERAGE = 0.5
@@ -433,9 +456,10 @@ def _compound_clause(conn: sqlite3.Connection, query: str) -> str | None:
     return " OR ".join(clauses) or None
 
 
-def where(conn: sqlite3.Connection, topic: str, max_chars: int = 400) -> str:
+def where(conn: sqlite3.Connection, topic: str, max_chars: int = 400,
+          synonyms: list[str] | None = None) -> str:
     budget = _clamp(max_chars)
-    hits = run_search(conn, topic, k=3)
+    hits = run_search(conn, topic, k=3, synonyms=synonyms)
     if not hits:
         payload = {
             "found": False,
@@ -464,9 +488,15 @@ def where(conn: sqlite3.Connection, topic: str, max_chars: int = 400) -> str:
         payload["confidence"] = "low"
         payload["hint"] = (
             f"Weak match: the section contains {int(top['coverage'] * 100)}% of the "
-            "question's terms. Check the alternatives, rephrase, or read the "
-            "likely source file directly. If the docs use another word for it, "
-            "add a synonym to atlas-aliases.yml."
+            "question's terms. "
+            + (
+                "Even with your synonyms — check the alternatives or read the likely "
+                "source file directly; the docs may not cover this."
+                if synonyms else
+                "The docs may use other words: call again with synonyms=[...] "
+                "(e.g. 'power' -> ['energy', 'fuse']), check the alternatives, or "
+                "read the likely source file directly."
+            )
         )
     text = _dumps(payload)
     # The breadcrumb is the most valuable extra context ("which tab?"), so drop
@@ -532,9 +562,10 @@ def search(
     k: int = 5,
     doc: str | None = None,
     max_chars: int = 1200,
+    synonyms: list[str] | None = None,
 ) -> str:
     budget = _clamp(max_chars)
-    hits = run_search(conn, query, k=k, doc=doc)
+    hits = run_search(conn, query, k=k, doc=doc, synonyms=synonyms)
     payload: dict[str, Any] = {"query": query, "hits": hits, "count": len(hits)}
     if not hits:
         payload["hint"] = "No match. Try shorter terms or use atlas_outline()."

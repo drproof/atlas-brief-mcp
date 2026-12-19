@@ -124,11 +124,15 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("where", parents=[common], help="where is a topic? (compact)")
     p.add_argument("topic")
+    p.add_argument("--synonym", "-s", action="append", default=[],
+                   help="word the docs may use instead (repeatable)")
 
     p = sub.add_parser("search", parents=[common], help="full-text search")
     p.add_argument("query")
     p.add_argument("-k", type=int, default=5)
     p.add_argument("--doc")
+    p.add_argument("--synonym", "-s", action="append", default=[],
+                   help="word the docs may use instead (repeatable)")
 
     p = sub.add_parser("read", parents=[common], help="read a section by anchor")
     p.add_argument("anchor")
@@ -564,9 +568,10 @@ def main(argv: list[str] | None = None) -> int:
         # Return 0 only when atlas-managed documents are clean.
         return 0 if lint_result.get("ok") else 1
     elif args.command == "where":
-        _emit(search_mod.where(conn, args.topic), as_json)
+        _emit(search_mod.where(conn, args.topic, synonyms=args.synonym), as_json)
     elif args.command == "search":
-        _emit(search_mod.search(conn, args.query, k=args.k, doc=args.doc), as_json)
+        _emit(search_mod.search(conn, args.query, k=args.k, doc=args.doc,
+                                synonyms=args.synonym), as_json)
     elif args.command == "read":
         _emit(search_mod.read(conn, args.anchor, offset=args.offset,
                              max_chars=args.max_chars), as_json)

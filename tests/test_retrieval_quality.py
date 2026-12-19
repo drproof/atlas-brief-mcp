@@ -138,3 +138,79 @@ def test_legacy_alias_location_still_works(tmp_path):
     legacy.mkdir()
     (legacy / "aliases.yml").write_text("aliases:\n  hp: [hitpoints]\n", encoding="utf-8")
     assert config.aliases_path(tmp_path) == legacy / "aliases.yml"
+
+
+def _vocab_gap_project(tmp_path):
+    """Docs say 'Energie'/'Sicherung'; people ask about 'Strom'."""
+    root = tmp_path / "gap"
+    (root / "docs").mkdir(parents=True)
+    (root / "docs" / "systems.md").write_text(
+        "# Systeme\n\n"
+        "## Waffen & Bord-Systeme\n\n"
+        "Acht Waffen an Bord, jede mit eigenem Bord-System und Munition.\n\n"
+        "## Energie- & Sicherungs-System\n\n"
+        "Jedes Modul zieht Energie aus dem Netz; fällt eine Sicherung, geht es aus.\n\n"
+        "## Gegner\n\n"
+        "Vier Krisen-Typen greifen die Brücke an.\n",
+        encoding="utf-8",
+    )
+    conn = indexer.open_index(root)
+    indexer.refresh(conn, root, force=True)
+    return root, conn
+
+
+def test_synonyms_bridge_a_vocabulary_gap(tmp_path):
+    _, conn = _vocab_gap_project(tmp_path)
+    question = "Wie funktioniert der Strom an Bord?"
+
+    plain = json.loads(search_mod.where(conn, question))
+    assert plain["heading"] != "Energie- & Sicherungs-System"
+
+    bridged = json.loads(search_mod.where(conn, question, synonyms=["Energie", "Sicherung"]))
+    assert bridged["heading"] == "Energie- & Sicherungs-System"
+    assert "confidence" not in bridged
+
+
+def test_weak_hint_asks_for_synonyms_then_admits_a_gap(tmp_path):
+    _, conn = _vocab_gap_project(tmp_path)
+    question = "Wie läuft das Mehrspieler-Matchmaking?"
+
+    first = search_mod.where(conn, question)
+    payload = json.loads(first)
+    if payload.get("found"):
+        assert payload["confidence"] == "low"
+        assert "synonyms" in payload["hint"]
+
+    again = json.loads(search_mod.where(conn, question, synonyms=["Online", "Lobby"]))
+    assert again.get("found") is False or again.get("confidence") == "low"
+    if again.get("found"):
+        assert "may not cover" in again["hint"]
+
+
+def test_synonyms_do_not_change_ranking_when_absent(tmp_path):
+    _, conn = _vocab_gap_project(tmp_path)
+    question = "Welche Gegner gibt es?"
+    assert search_mod.run_search(conn, question) == search_mod.run_search(conn, question, synonyms=[])
+
+
+def test_search_and_cli_accept_synonyms(tmp_path, capsys):
+    from atlas import cli
+
+    root, conn = _vocab_gap_project(tmp_path)
+    hits = json.loads(search_mod.search(conn, "Strom", synonyms=["Energie"]))["hits"]
+    assert hits and hits[0]["heading"] == "Energie- & Sicherungs-System"
+
+    assert cli.main(["where", "--root", str(root), "Wie funktioniert der Strom an Bord?",
+                     "-s", "Energie", "-s", "Sicherung"]) in (0, None)
+    assert "Energie- & Sicherungs-System" in capsys.readouterr().out
+
+
+def test_mcp_tools_expose_synonyms():
+    import asyncio
+
+    from atlas import mcp_server
+
+    tools = {tool.name: tool for tool in asyncio.run(mcp_server.mcp.list_tools())}
+    for name in ("atlas_where", "atlas_search"):
+        assert "synonyms" in tools[name].inputSchema["properties"], name
+    assert "synonyms" in mcp_server.INSTRUCTIONS

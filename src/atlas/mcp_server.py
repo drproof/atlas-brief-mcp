@@ -23,6 +23,8 @@ INSTRUCTIONS = (
     "source file (not the cache) with your own file tools — atlas is a shortcut, "
     "never a reason to stay blind. "
     "Flow: atlas_where('topic') -> atlas_read(anchor) for the full text. "
+    "If a result has confidence 'low' or an off-topic heading, retry with synonyms=[...] "
+    "(the docs' likely wording) before reading files. "
     "ROLE SPLIT: Synced Google Docs (.atlas/cache) are read-only design sources (GDD); "
     "local Git Markdown (docs/ARCHITECTURE.md) is the authoritative single source of truth "
     "for Work Orders and `- [x]` checklist steps; Google Sheets hold balancing tables. "
@@ -149,6 +151,16 @@ def atlas_where(
             min_length=1,
         ),
     ],
+    synonyms: Annotated[
+        list[str] | None,
+        Field(
+            default=None,
+            description=(
+                "Words the docs may use instead (search is lexical), e.g. 'power' -> "
+                "['energy', 'fuse']. Pass them when a result is weak or off-topic."
+            ),
+        ),
+    ] = None,
 ) -> str:
     """Locate the best-matching documentation section for a topic and return its pointer (~60 tokens) without full text.
 
@@ -159,10 +171,10 @@ def atlas_where(
     Behavior & Output:
     - Read-only, deterministic BM25 lookup against the local SQLite FTS5 index (auto-refreshed before query).
     - Returns a JSON string with `{found: true, anchor, path, line, heading, breadcrumb, alternatives, read_with}` when matched,
-      or `{found: false, hint}` when no section matches.
+      or `{found: false, hint}` when no section matches; `confidence: "low"` = weak match, retry with `synonyms`.
     """
     _, conn = _fresh()
-    return search_mod.where(conn, topic)
+    return search_mod.where(conn, topic, synonyms=synonyms)
 
 
 @mcp.tool(
@@ -206,6 +218,15 @@ def atlas_search(
             ),
         ),
     ] = None,
+    synonyms: Annotated[
+        list[str] | None,
+        Field(
+            default=None,
+            description=(
+                "Words the docs may use instead, as for atlas_where."
+            ),
+        ),
+    ] = None,
 ) -> str:
     """Run a BM25 full-text search across documentation sections and return ranked snippets with anchors.
 
@@ -218,7 +239,7 @@ def atlas_search(
       Returns `count: 0`, an empty `hits` list, and `hint` if nothing matches.
     """
     _, conn = _fresh()
-    return search_mod.search(conn, query, k=k, doc=doc)
+    return search_mod.search(conn, query, k=k, doc=doc, synonyms=synonyms)
 
 
 @mcp.tool(

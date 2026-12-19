@@ -156,14 +156,18 @@ def test_measure_code_ignores_test_functions(small_project):
 
 
 
-def test_measure_reports_fixed_tool_overhead(small_project):
+def test_measure_reports_fixed_tool_overhead(small_project, monkeypatch):
     """The tool schemas sit in every session — the report must not hide that cost."""
     root, conn = small_project
+    monkeypatch.delenv("ATLAS_TOOLS", raising=False)
 
     payload = measure.measure(root, conn)
     overhead = payload["overhead"]
 
-    assert overhead["tools"] == 16
+    # No spreadsheet bound: the three sheet tools are not served, so not counted.
+    assert overhead["tools"] == 13
+    assert overhead["hidden"] == ["atlas_sheet_append", "atlas_sheet_update", "atlas_sheets"]
+    assert measure.tool_overhead_tokens(conn, mode="all")["total"] > overhead["total"]
     assert overhead["tool_tokens"] > 1_000
     assert overhead["total"] == overhead["tool_tokens"] + overhead["instruction_tokens"]
     assert "Fixed cost per session" in measure.render(payload)

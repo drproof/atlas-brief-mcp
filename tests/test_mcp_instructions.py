@@ -75,3 +75,62 @@ def test_all_prompts_registered_and_callable():
         assert p.description and len(p.description) >= 20
         assert p.title
 
+
+
+# --------------------------------------------------------------------------
+# Tool profile: unusable tools cost context but never help
+# --------------------------------------------------------------------------
+
+def _all_names():
+    return [tool.name for tool in asyncio.run(mcp_server.mcp.list_tools())]
+
+
+def test_sheet_tools_hidden_without_spreadsheets(tmp_path, monkeypatch):
+    from atlas import indexer
+
+    monkeypatch.delenv("ATLAS_TOOLS", raising=False)
+    conn = indexer.open_index(tmp_path)
+    hidden = mcp_server.hidden_tools(conn, _all_names())
+    assert hidden == set(mcp_server.SHEET_TOOLS)
+
+
+def test_sheet_tools_offered_when_a_spreadsheet_is_bound(tmp_path, monkeypatch):
+    from atlas import gdocs, indexer
+
+    monkeypatch.delenv("ATLAS_TOOLS", raising=False)
+    conn = indexer.open_index(tmp_path)
+    conn.execute(
+        "INSERT INTO sync_state(drive_id, name, mime) VALUES ('s1', 'Balancing', ?)",
+        (gdocs.SHEET_MIME,),
+    )
+    assert mcp_server.hidden_tools(conn, _all_names()) == set()
+
+
+def test_tool_modes_all_and_core(tmp_path):
+    from atlas import indexer
+
+    conn = indexer.open_index(tmp_path)
+    names = _all_names()
+    assert mcp_server.hidden_tools(conn, names, mode="all") == set()
+    core_visible = set(names) - mcp_server.hidden_tools(conn, names, mode="core")
+    assert core_visible == set(mcp_server.CORE_TOOLS)
+    assert "atlas_set_status" in core_visible and "atlas_code_find" in core_visible
+
+
+def test_apply_tool_profile_removes_tools_from_listing():
+    from mcp.server.fastmcp import FastMCP
+
+    server = FastMCP("probe")
+
+    @server.tool()
+    def keep_me() -> str:
+        """Stays."""
+        return "x"
+
+    @server.tool()
+    def drop_me() -> str:
+        """Goes."""
+        return "y"
+
+    mcp_server.apply_tool_profile(server, {"drop_me", "not_registered"})
+    assert [t.name for t in asyncio.run(server.list_tools())] == ["keep_me"]

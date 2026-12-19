@@ -6,12 +6,12 @@
     "url": "https://github.com/drproof/atlas-brief-mcp",
     "source": "github"
   },
-  "version": "0.7.0",
+  "version": "0.8.0",
   "packages": [
     {
       "registryType": "pypi",
       "identifier": "atlas-brief-mcp",
-      "version": "0.7.0",
+      "version": "0.8.0",
       "transport": {
         "type": "stdio"
       },
@@ -26,6 +26,11 @@
           "name": "ATLAS_ROOT",
           "description": "Root folder of the project whose Markdown documentation should be indexed.",
           "default": "."
+        },
+        {
+          "name": "ATLAS_TOOLS",
+          "description": "Which tools to serve: 'auto' (default; spreadsheet tools only when a Google Sheet is synced), 'core' (lookup + wiring gate only), or 'all'.",
+          "default": "auto"
         }
       ]
     }

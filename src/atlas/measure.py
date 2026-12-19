@@ -141,13 +141,19 @@ def measure_code(root, sample: int = 8) -> dict:
     }
 
 
-def tool_overhead_tokens() -> dict:
-    """Fixed context cost per session: every tool schema plus the server instructions."""
+def tool_overhead_tokens(conn=None, mode: str | None = None) -> dict:
+    """Fixed context cost per session: every exposed tool schema plus the server instructions.
+
+    Counts only the tools `atlas serve` would expose for this project (see
+    `mcp_server.hidden_tools`), so the number matches what an agent actually pays.
+    """
     import asyncio
 
     from . import mcp_server
 
     tools = asyncio.run(mcp_server.mcp.list_tools())
+    hidden = mcp_server.hidden_tools(conn, [t.name for t in tools], mode=mode)
+    tools = [t for t in tools if t.name not in hidden]
     schema_text = json.dumps(
         [
             {"name": t.name, "description": t.description, "inputSchema": t.inputSchema}
@@ -159,6 +165,7 @@ def tool_overhead_tokens() -> dict:
     instruction_tokens = _tokens(mcp_server.INSTRUCTIONS)
     return {
         "tools": len(tools),
+        "hidden": sorted(hidden),
         "tool_tokens": tool_tokens,
         "instruction_tokens": instruction_tokens,
         "total": tool_tokens + instruction_tokens,
@@ -211,7 +218,7 @@ def measure(root, conn, questions: list[str] | None = None, sample: int = 8) -> 
 
     answered = len(rows) - missed
     code_report = measure_code(root, sample=sample)
-    overhead = tool_overhead_tokens()
+    overhead = tool_overhead_tokens(conn)
     overhead["break_even_questions"] = _break_even(
         overhead["total"], naive_total, atlas_total, answered
     )
@@ -274,7 +281,9 @@ def render(payload: dict, limit: int = 12) -> str:
             f"Fixed cost per session: ~{overhead['total']:,} tokens "
             f"({overhead['tools']} tool definitions ~{overhead['tool_tokens']:,} + "
             f"instructions ~{overhead['instruction_tokens']:,}), paid even when no "
-            "question is asked.",
+            "question is asked."
+            + (f" Hidden for this project: {', '.join(overhead['hidden'])}."
+               if overhead.get("hidden") else ""),
             (
                 f"Pays for itself from question {even} on (against the full-read baseline; "
                 "a targeted Grep baseline would take longer)."

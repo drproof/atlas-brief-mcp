@@ -518,7 +518,7 @@ def atlas_publish(
             description=(
                 "List of function or class names built in this Work Order (e.g. ['apply_crit_bonus']). "
                 "When `status='done'`, each symbol is checked before writing: if any symbol is undefined "
-                "or has 0 callers/references across the codebase, the write is refused."
+                "or has 0 production callers/references (test files do not count), the write is refused."
             ),
         ),
     ] = None,
@@ -531,7 +531,8 @@ def atlas_publish(
 
     Behavior & Output:
     - Pre-write wiring gate: when `status='done'`, verifies that every symbol in `verify_symbols` (and
-      `.atlas/wo-symbols.yml`) is both defined and referenced/called (`calls + references > 0`). If any
+      `.atlas/wo-symbols.yml`) is both defined and referenced/called from production code (`calls + references > 0`;
+      test files and bare string mentions do not count). If any
       symbol is dead code, returns `{written: false, refused: true, refusal: "..."}` without touching disk/network.
     - Atomic verified write: appends the formatted status line, reads the document back to confirm presence,
       logs to `.atlas/mutations.log`, and returns `{written: true, verified: true, wo, line}`.
@@ -660,7 +661,8 @@ def atlas_set_status(
             default=None,
             description=(
                 "Optional list of function or class names that must be defined and called/referenced "
-                "in the codebase before `status='done'` is allowed. Merged with `.atlas/wo-symbols.yml`."
+                "from production code before `status='done'` is allowed (calls from test files do not "
+                "count). Merged with `.atlas/wo-symbols.yml`."
             ),
         ),
     ] = None,
@@ -685,7 +687,8 @@ def atlas_set_status(
 
     Behavior & Output:
     - Pre-write wiring gate: when `status='done'`, checks that all symbols in `verify_symbols` (and
-      `.atlas/wo-symbols.yml`) are defined and have at least one caller/reference. Refuses with
+      `.atlas/wo-symbols.yml`) are defined and have at least one production caller/reference (test files
+      do not count). Refuses with
       `{changed: false, refused: true, refusal: "..."}` if any symbol is unwired.
     - Verified local update: updates the status marker or checkbox in `docs/ARCHITECTURE.md`, verifies
       by reading back from disk, and returns JSON `{changed, verified, status}`.
@@ -1150,7 +1153,68 @@ def prompt_pre_commit_audit() -> str:
     )
 
 
+# --------------------------------------------------------------------------
+# Tool profile: only expose what this project can use
+# --------------------------------------------------------------------------
+#
+# Every exposed tool schema sits in the agent's context for the whole session,
+# asked or not (~6,000 tokens for all 16). Spreadsheet tools are dead weight in
+# a project without a synced spreadsheet, so they are only offered when one is
+# bound. `ATLAS_TOOLS=all` exposes everything, `ATLAS_TOOLS=core` keeps only
+# the lookup + wiring-gate essentials.
+
+SHEET_TOOLS = frozenset({"atlas_sheets", "atlas_sheet_update", "atlas_sheet_append"})
+CORE_TOOLS = frozenset({
+    "atlas_where", "atlas_search", "atlas_read", "atlas_outline",
+    "atlas_code_find", "atlas_status", "atlas_set_status", "atlas_publish",
+    "atlas_plan", "atlas_brief",
+})
+
+
+def _has_spreadsheets(conn) -> bool:
+    try:
+        from . import gdocs
+
+        return any(
+            source.get("mimeType") == gdocs.SHEET_MIME
+            for source in gdocs.known_sources(conn)
+        )
+    except Exception:
+        return False
+
+
+def hidden_tools(conn, all_names, mode: str | None = None) -> set[str]:
+    """Tool names to hide for this project and `ATLAS_TOOLS` mode (auto | all | core)."""
+    import os
+
+    mode = (mode or os.environ.get("ATLAS_TOOLS") or "auto").strip().lower()
+    names = set(all_names)
+    if mode == "all":
+        return set()
+    hidden: set[str] = set()
+    if mode == "core":
+        hidden |= names - CORE_TOOLS
+    if not _has_spreadsheets(conn):
+        hidden |= names & SHEET_TOOLS
+    return hidden
+
+
+def apply_tool_profile(server: FastMCP, hidden: set[str]) -> None:
+    for name in sorted(hidden):
+        remover = getattr(server, "remove_tool", None)
+        try:
+            if remover is not None:
+                remover(name)
+            else:  # mcp versions without FastMCP.remove_tool
+                server._tool_manager._tools.pop(name, None)
+        except Exception:
+            pass
+
+
 def run() -> None:
+    import asyncio
+
+    conn = None
     try:
         root, conn = _state()
         from . import gdocs
@@ -1158,4 +1222,6 @@ def run() -> None:
         gdocs.auto_sync(root, conn, quiet=True)
     except Exception:
         pass
+    names = [tool.name for tool in asyncio.run(mcp.list_tools())]
+    apply_tool_profile(mcp, hidden_tools(conn, names))
     mcp.run()

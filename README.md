@@ -33,7 +33,7 @@ When the agent finishes a task and tries to mark a work order `✅ DONE`, `atlas
 └──────────────────────────────────────────────────────────┘
 ```
 
-Works 100% offline with any folder of Markdown (`docs/`, `specs/`, `adr/`, `gdd/`) — plus optional live sync for multi-tab Google Docs and Google Sheets.
+Works 100% offline with any folder of Markdown (`docs/`, `specs/`, `adr/`, `atlas/`, `gdd/`) plus top-level docs like `README.md` — and optional live sync for multi-tab Google Docs and Google Sheets.
 
 ---
 
@@ -135,7 +135,7 @@ atlas --root examples/demo where "Where is the damage model?"
 atlas --root examples/demo brief "damage calculation"
 ```
 
-Any folder of `.md` files works — `docs/`, `specs/`, `atlas/`, `gdd/`. The index lives in `<root>/.atlas/index.sqlite`, can be regenerated at any time, and your Markdown stays the source of truth.
+Any folder of `.md` files works — `docs/`, `specs/`, `adr/`, `atlas/`, `gdd/` — and top-level Markdown such as `README.md`, `CONTRIBUTING.md` or `CHANGELOG.md` is indexed too (agent rule files like `AGENTS.md`/`CLAUDE.md` are not; Work Orders are never written into them). The index lives in `<root>/.atlas/index.sqlite`, can be regenerated at any time, and your Markdown stays the source of truth.
 
 ---
 
@@ -260,7 +260,7 @@ Every exposed tool costs context in every session, so `atlas serve` only offers 
 
 | Category | Tool | Purpose |
 |---|---|---|
-| **Read & Search** | `atlas_where` | Fast topic → file, line, heading & section anchor (~60 tokens) |
+| **Read & Search** | `atlas_where` | Fast topic → file, line, heading & section anchor (~60 tokens); flags `confidence: low` when the best section holds less than half of the question's specific words |
 | **Read & Search** | `atlas_search` | Full-text BM25 search across all sections (EN + DE stop words & umlaut folding) |
 | **Read & Search** | `atlas_read` | Read a single section by anchor (`offset` / `max_chars` budget control) |
 | **Read & Search** | `atlas_outline` | Full table of contents across all indexed documents (or one `doc`) |
@@ -315,6 +315,7 @@ You don't have to take our benchmark numbers on faith — run the exact same mea
 cd your-project
 atlas init          # Or point at existing docs
 atlas measure       # Naive full-doc read vs. atlas index per question, plus atlas's fixed per-session cost
+                    # Weak hits (best section holds < half of the question's words) count as unanswered
 ```
 
 ```text
@@ -349,11 +350,11 @@ atlas measure --questions my-questions.txt    # One question per line
 ## 🧪 Automated Tests
 
 ```bash
-uv run pytest -q                                           # 285 unit & integration tests (offline, no Google libraries needed)
+uv run pytest -q                                           # 293 unit & integration tests (offline, no Google libraries needed)
 uv run python scripts/smoke_mcp.py --root examples/demo    # End-to-end JSON-RPC MCP smoke test
 ```
 
-All 285 tests run completely offline, with or without the `[google]` extra installed. Every Google Docs & Sheets interaction is tested against deterministic fakes — including edge cases where the API swallows a write or lags on export.
+All 293 tests run completely offline, with or without the `[google]` extra installed. Every Google Docs & Sheets interaction is tested against deterministic fakes — including edge cases where the API swallows a write or lags on export.
 
 ## 📄 License
 

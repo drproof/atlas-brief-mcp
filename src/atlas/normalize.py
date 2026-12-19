@@ -93,6 +93,7 @@ STOPWORDS = {
     "find", "locate", "located", "defined", "described", "describe",
     "documented", "docs", "document", "section", "please", "show", "tell",
     "there", "it", "its", "this", "that", "these", "those", "about",
+    "whether", "i", "we", "you", "my", "our", "should", "would", "will",
     "wo", "finde", "findet", "finden", "ich", "du", "man", "es", "sich",
     "das", "der", "die", "den", "dem", "des", "ein", "eine", "einen", "einem", "einer",
     "und", "oder", "aber", "auch", "noch", "nur", "so", "wie", "was", "wer", "wann", "warum",

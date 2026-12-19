@@ -1,0 +1,100 @@
+"""Retrieval quality: index the README, and never pass off a weak match as the answer."""
+
+from __future__ import annotations
+
+import json
+
+from atlas import bootstrap, config, indexer, localwrite, measure
+from atlas import publish as publish_mod
+from atlas import search as search_mod
+
+
+def _project(tmp_path):
+    root = tmp_path / "proj"
+    (root / "core").mkdir(parents=True)
+    (root / "core" / "engine.gd").write_text("func start() -> void:\n\tpass\n", encoding="utf-8")
+    (root / "README.md").write_text(
+        "# Demo\n\n"
+        "## Installation\n\n"
+        "Install the package with pip and run the offline test suite with pytest.\n\n"
+        "## Spreadsheet balancing\n\n"
+        "Balancing cells are updated by row key and column name, never by coordinate.\n",
+        encoding="utf-8",
+    )
+    (root / "AGENTS.md").write_text("# Rules\n\n## Never\n\nInstall nothing.\n", encoding="utf-8")
+    bootstrap.init_project(root)
+    conn = indexer.open_index(root)
+    indexer.refresh(conn, root, force=True)
+    return root, conn
+
+
+def test_root_readme_is_indexed_but_agent_rules_are_not(tmp_path):
+    root, conn = _project(tmp_path)
+
+    names = {path.name for path in config.discover(root)}
+    assert "README.md" in names
+    assert "AGENTS.md" not in names
+
+    hit = json.loads(search_mod.where(conn, "How are balancing cells updated?"))
+    assert hit["found"] is True
+    assert hit["path"] == "README.md"
+    assert "confidence" not in hit
+
+
+def test_work_order_writers_never_target_the_readme(tmp_path):
+    root, _conn = _project(tmp_path)
+
+    targets = {path.name for path in localwrite.targets(root)}
+    assert "README.md" not in targets
+    assert "ARCHITECTURE.md" in targets
+
+
+def test_where_flags_a_weak_nearest_neighbour(tmp_path):
+    _root, conn = _project(tmp_path)
+
+    # Shares only "install" with the README; the rest of the question is absent.
+    hit = json.loads(search_mod.where(conn, "install kubernetes helm chart ingress"))
+    assert hit["found"] is True
+    assert hit["confidence"] == "low"
+    assert "Weak match" in hit["hint"]
+
+
+def test_plan_does_not_link_a_weak_spec_section(tmp_path):
+    root, conn = _project(tmp_path)
+
+    planned = publish_mod.plan(root, conn, "install kubernetes helm chart ingress",
+                               steps=["Write the chart"])
+    assert planned["verified"] is True
+    assert planned["spec_anchor"] == ""
+
+
+def test_measure_counts_weak_hits_separately(tmp_path):
+    root, conn = _project(tmp_path)
+
+    payload = measure.measure(root, conn, questions=[
+        "How are balancing cells updated?",
+        "install kubernetes helm chart ingress",
+    ])
+    assert payload["answered"] == 1
+    assert payload["weak"] == 1
+    rendered = measure.render(payload)
+    assert "1 weak" in rendered
+
+
+def test_compound_word_is_not_a_weak_match(conn):
+    """One hyphenated word expands into several variants; it must count once."""
+    hit = json.loads(search_mod.where(conn, "Rüstungs-Mitigation"))
+    assert hit["found"] is True
+    assert "confidence" not in hit
+
+
+def test_german_question_with_missing_topic_is_weak(conn):
+    hit = json.loads(search_mod.where(conn, "Wie funktioniert die Initiative im Kampf?"))
+    assert hit.get("confidence") == "low"
+
+
+def test_adr_folder_is_indexed(tmp_path):
+    """The README promises `adr/`; the discovery must deliver it."""
+    (tmp_path / "adr").mkdir()
+    (tmp_path / "adr" / "0001-use-sqlite.md").write_text("# Use SQLite\n\nBecause.\n", encoding="utf-8")
+    assert "0001-use-sqlite.md" in {path.name for path in config.discover(tmp_path)}

@@ -1771,6 +1771,10 @@ def plan(
         ),
         hits[0] if hits else None,
     )
+    # A weak nearest neighbour is worse than no link: the brief would embed an
+    # unrelated section and its `implements:` files as if they were the spec.
+    if spec_hit is not None and search_mod.is_weak(spec_hit, topic):
+        spec_hit = None
 
     spec_anchor = ""
     spec_origin = ""

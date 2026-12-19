@@ -78,6 +78,7 @@ def run_search(
     log_penalties = _log_penalty(conn, rows)
 
     wanted = terms(query)
+    groups = _specific_groups(conn, _term_groups(query))
     # Include hyphen-split parts, de-digraphed umlauts ('ruestungs' -> 'rustung'),
     # and Fugen-stripped stems for the heading boost.
     wanted_parts: set[str] = set()
@@ -97,6 +98,7 @@ def run_search(
     for row in rows:
         if doc and row["doc_id"] != doc:
             continue
+        coverage = _coverage(groups, row)
         score = float(row["score"])  # bm25 is negative: smaller = better
         heading_folded = fold(row["heading"]) + " " + fold_fts(row["heading"])
         if any(part in heading_folded for part in wanted_parts):
@@ -110,6 +112,9 @@ def run_search(
         # Work order logbook: repeats all system names and crowds out topic
         # sections (see _log_penalty).
         score *= log_penalties.get((row["doc_id"], row["heading"]), 1.0)
+        # Prefer the section that contains more of the question's specific
+        # words over one that repeats a single word many times (BM25's bias).
+        score *= 0.5 + coverage
         results.append({
             "anchor": row["anchor"],
             "doc_id": row["doc_id"],
@@ -119,10 +124,95 @@ def run_search(
             "breadcrumb": row["breadcrumb"] or "",
             "snippet": clean_snippet(row["snippet"] or ""),
             "score": round(score, 3),
+            "coverage": coverage,
+            **({"weak": True} if len(groups) >= 2 and coverage < WEAK_COVERAGE else {}),
         })
 
     results.sort(key=lambda item: item["score"])
     return results[: max(1, k)]
+
+
+def _term_groups(query: str) -> list[list[str]]:
+    """Search terms grouped by the word of the question they came from.
+
+    `terms()` expands one word into several variants ('Rüstungs-Mitigation' ->
+    joined, hyphenated, and each part). Coverage must count the *word* once,
+    or a compound looks like four missing terms.
+    """
+    allowed = set(terms(query))
+    groups: list[list[str]] = []
+    for token in re.split(r"\s+", query or ""):
+        group = [variant for variant in terms(token) if variant in allowed]
+        if group:
+            groups.append(group)
+    return groups
+
+
+GENERIC_SHARE = 0.4
+
+
+def _specific_groups(conn: sqlite3.Connection, groups: list[list[str]]) -> list[list[str]]:
+    """Drop words that occur in most sections (the project's own name, 'game', 'system').
+
+    Such a word is in nearly every hit, so it says nothing about whether the hit
+    answers the question. Only applied to corpora large enough for document
+    frequency to mean something; if every word is generic, all are kept.
+    """
+    try:
+        total = conn.execute("SELECT count(*) FROM sections").fetchone()[0]
+    except sqlite3.Error:
+        return groups
+    if total < 10:
+        return groups
+    specific: list[list[str]] = []
+    for group in groups:
+        share = 0.0
+        for variant in group:
+            for form in {variant, fold_fts(variant)}:
+                row = conn.execute(
+                    "SELECT doc FROM fts_vocab WHERE term=?", (form,)
+                ).fetchone()
+                if row:
+                    share = max(share, row[0] / total)
+        if share <= GENERIC_SHARE:
+            specific.append(group)
+    return specific or groups
+
+
+def _coverage(groups: list[list[str]], row) -> float:
+    """Share of the question's words that actually occur in this section (0.0–1.0).
+
+    BM25 always ranks *something* first; a section matching one generic word of
+    a five-word question still comes out on top. Coverage tells a real answer
+    from the nearest neighbour. Matching is loose on purpose (stem prefix,
+    folded umlauts): it only has to separate "on topic" from "one shared word".
+    """
+    if not groups:
+        return 1.0
+    text = " ".join(str(row[key] or "") for key in ("heading", "breadcrumb", "body"))
+    hay = fold(text) + " " + fold_fts(text)
+    found = 0
+    for group in groups:
+        stems: set[str] = set()
+        for term in group:
+            stems |= {term, _de_digraph(term)}
+            stems |= {part for part in term.split("-") if len(part) >= 3}
+        stems |= {stem[: max(4, len(stem) - 2)] for stem in list(stems) if len(stem) > 5}
+        if any(stem and stem in hay for stem in stems):
+            found += 1
+    return round(found / len(groups), 2)
+
+
+WEAK_COVERAGE = 0.5
+
+
+def is_weak(hit: dict[str, Any], query: str = "") -> bool:
+    """True when the hit contains less than half of the question's specific words.
+
+    Set by `run_search`, which knows the corpus statistics; `query` is kept for
+    callers that pass it.
+    """
+    return bool(hit.get("weak"))
 
 
 def _query(conn: sqlite3.Connection, match: str):
@@ -369,6 +459,14 @@ def where(conn: sqlite3.Connection, topic: str, max_chars: int = 400) -> str:
         "alternatives": alternatives,
         "read_with": f'atlas_read("{base}")',
     }
+    if is_weak(top, topic):
+        # Say so instead of presenting the nearest neighbour as the answer.
+        payload["confidence"] = "low"
+        payload["hint"] = (
+            f"Weak match: the section contains {int(top['coverage'] * 100)}% of the "
+            "question's terms. Check the alternatives, rephrase, or read the "
+            "likely source file directly."
+        )
     text = _dumps(payload)
     # The breadcrumb is the most valuable extra context ("which tab?"), so drop
     # it last — not at the same time as the alternatives.

@@ -10,6 +10,8 @@ Honesty rules enforced by the code:
   without an index does not know where the answer lives and must read it all.
 * If `where` finds nothing, that is a miss, not a saving. Such questions are
   counted as `missed` and excluded from the savings calculation.
+* A hit that contains less than half of the question's terms is the nearest
+  neighbour, not an answer. It is counted as `weak` and likewise excluded.
 * Auto-generated questions include the section heading and therefore part of
   the answer. The report states this caveat instead of presenting the number
   as an independent benchmark.
@@ -192,12 +194,19 @@ def measure(root, conn, questions: list[str] | None = None, sample: int = 8) -> 
     naive_total = 0
     atlas_total = 0
     missed = 0
+    weak = 0
 
     for question in queries:
         hit = json.loads(search_mod.where(conn, question))
         if not hit.get("found"):
             missed += 1
             rows.append({"question": question, "found": False})
+            continue
+        if hit.get("confidence") == "low":
+            weak += 1
+            rows.append({"question": question, "found": True, "weak": True,
+                         "anchor": hit["anchor"], "path": hit["path"],
+                         "heading": hit["heading"]})
             continue
 
         text = search_mod.read(conn, hit["anchor"], max_chars=3000)
@@ -216,7 +225,7 @@ def measure(root, conn, questions: list[str] | None = None, sample: int = 8) -> 
             "saved": round(1 - cost / baseline, 3) if baseline else 0.0,
         })
 
-    answered = len(rows) - missed
+    answered = len(rows) - missed - weak
     code_report = measure_code(root, sample=sample)
     overhead = tool_overhead_tokens(conn)
     overhead["break_even_questions"] = _break_even(
@@ -228,6 +237,7 @@ def measure(root, conn, questions: list[str] | None = None, sample: int = 8) -> 
         "questions": len(queries),
         "answered": answered,
         "missed": missed,
+        "weak": weak,
         "naive_total": naive_total,
         "atlas_total": atlas_total,
         "saved": round(1 - atlas_total / naive_total, 3) if naive_total else 0.0,
@@ -258,6 +268,9 @@ def render(payload: dict, limit: int = 12) -> str:
         if not row["found"]:
             lines.append(f"{question:<46} {'—':>9} {'miss':>7} {'':>7}")
             continue
+        if row.get("weak"):
+            lines.append(f"{question:<46} {'—':>9} {'weak':>7} {'':>7}")
+            continue
         lines.append(
             f"{question:<46} {row['naive']:>9,} {row['atlas']:>7,} "
             f"{row['saved'] * 100:>6.0f}%"
@@ -271,7 +284,9 @@ def render(payload: dict, limit: int = 12) -> str:
         f"{payload['saved'] * 100:>6.0f}%",
         "",
         f"{payload['answered']}/{payload['questions']} answered"
-        + (f", {payload['missed']} without a hit" if payload["missed"] else ""),
+        + (f", {payload['missed']} without a hit" if payload["missed"] else "")
+        + (f", {payload['weak']} weak (top hit has < half of the question's terms; "
+           "not counted as saved)" if payload.get("weak") else ""),
     ]
     overhead = payload.get("overhead") or {}
     if overhead:

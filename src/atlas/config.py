@@ -10,7 +10,7 @@ CACHE_DIR = ".atlas"
 # a tool that loses its users' indexes on a rename is a migration headache,
 # not a tool.
 LEGACY_CACHE_DIR = ".gdd"
-DOC_DIRS = ("docs", "specs", "atlas", "gdd")
+DOC_DIRS = ("docs", "specs", "adr", "atlas", "gdd")
 DEFAULT_EXCLUDES = ("_legacy_archive", "_archive", "node_modules", ".git", ".godot", ".venv", "art_source")
 
 
@@ -69,7 +69,7 @@ def index_path(root: Path) -> Path:
 
 
 def doc_dirs(root: Path) -> list[Path]:
-    """Return documentation directories: docs/, specs/, atlas/, gdd/ — plus the sync cache.
+    """Return documentation directories: docs/, specs/, adr/, atlas/, gdd/ — plus the sync cache.
 
     The cache lives under `.atlas/cache` (or `.gdd/cache` in legacy projects)
     and is only read, never written to directly.
@@ -81,9 +81,41 @@ def doc_dirs(root: Path) -> list[Path]:
     return found or [root]
 
 
-def discover(root: Path, excludes: tuple[str, ...] = DEFAULT_EXCLUDES) -> list[Path]:
-    """Return all Markdown files in the documentation directories, excluding ignored patterns."""
-    files: list[Path] = []
+# Top-level Markdown that is not project documentation: agent rule files tell
+# the agent how to behave (it already has them loaded), a license is boilerplate.
+ROOT_DOC_EXCLUDES = frozenset({
+    "agents.md", "claude.md", "gemini.md", "copilot-instructions.md",
+    "license.md", "licence.md", "code_of_conduct.md",
+})
+
+
+def root_docs(root: Path) -> list[Path]:
+    """Return top-level Markdown docs such as README.md, CONTRIBUTING.md, CHANGELOG.md.
+
+    In most repositories the README *is* the documentation. Indexing only
+    docs/ & co. left questions about installation, setup or testing without a
+    real hit, and `where` fell back to the nearest weak match instead.
+    """
+    try:
+        entries = sorted(root.iterdir())
+    except OSError:
+        return []
+    return [
+        path for path in entries
+        if path.is_file()
+        and path.name.lower().endswith((".md", ".markdown"))
+        and path.name.lower() not in ROOT_DOC_EXCLUDES
+    ]
+
+
+def discover(root: Path, excludes: tuple[str, ...] = DEFAULT_EXCLUDES,
+             include_root_docs: bool = True) -> list[Path]:
+    """Return all Markdown files in the documentation directories, excluding ignored patterns.
+
+    `include_root_docs` adds top-level docs (README.md …) for search. Writers
+    pass False: a Work Order status line never belongs in a README.
+    """
+    files: list[Path] = list(root_docs(root)) if include_root_docs else []
     for base in doc_dirs(root):
         for dirpath, dirnames, filenames in os.walk(base):
             dirnames[:] = [

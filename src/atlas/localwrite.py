@@ -87,7 +87,7 @@ def targets(root: Path) -> list[Path]:
         path = root / rel
         if path.exists() and not _is_sync_cache_file(path):
             seen.append(path)
-    for path in discover(root):
+    for path in discover(root, include_root_docs=False):
         if path not in seen and not _is_sync_cache_file(path):
             seen.append(path)
     return seen

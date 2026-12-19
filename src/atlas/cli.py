@@ -174,6 +174,11 @@ def _print_doctor(payload: dict) -> None:
     if payload.get("work_orders_without_symbols"):
         print("  Done without recorded symbols (unmonitored): WO "
               + ", ".join(str(w) for w in payload["work_orders_without_symbols"]))
+    kw = payload.get("keywords") or {}
+    if kw.get("with_keywords") or kw.get("orphaned_count"):
+        print(f"Keywords: {kw.get('with_keywords', 0)}/{kw.get('sections', 0)} sections"
+              + (f", {kw['changed_since_written']} changed since written" if kw.get("changed_since_written") else "")
+              + (f", {kw['orphaned_count']} for removed anchors" if kw.get("orphaned_count") else ""))
     if payload.get("warning"):
         print(f"! {payload['warning']}")
     print(f"Verdict:  {payload.get('verdict', '?')}")
@@ -361,6 +366,13 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("log", parents=[common], help="show write operations (audit log)")
     p.add_argument("--limit", type=int, default=20)
+
+    p = sub.add_parser("keywords", parents=[common],
+                       help="search keywords per section (atlas-keywords.yml): todo / import / status")
+    p.add_argument("action", choices=["todo", "import", "status"])
+    p.add_argument("file", nargs="?", help="for import: JSON file {anchor: keywords}")
+    p.add_argument("--limit", type=int, default=50, help="todo: sections per batch")
+    p.add_argument("--doc", default=None, help="todo: only this document id")
 
     p = sub.add_parser("code", parents=[common],
                        help="find a function/class in code (instead of reading the file)")
@@ -658,6 +670,7 @@ def main(argv: list[str] | None = None) -> int:
             "Restart your MCP client (it reads .mcp.json) or add the server as shown in the README.",
             "atlas status        # work orders from docs/ARCHITECTURE.md",
             'atlas where "<a question about your docs>"',
+            "atlas keywords todo  # optional: have your agent write search keywords per section (finds more)",
         ]
         report["lint"] = {
             "sections": lint_result.get("sections"),
@@ -822,6 +835,9 @@ def main(argv: list[str] | None = None) -> int:
         except Exception as error:  # empty/None index — diagnostics must never crash
             payload["attachment_regressions"] = []
             payload["verify_error"] = str(error)
+        from . import keywords as keywords_mod
+
+        payload["keywords"] = keywords_mod.status(conn, root)
         problems = [
             *(["no documents indexed"] if not payload.get("docs") else []),
             *([f"{len(payload['attachment_regressions'])} wiring regression(s)"]
@@ -835,6 +851,41 @@ def main(argv: list[str] | None = None) -> int:
             _print_doctor(payload)
         if problems:
             return 1
+    elif args.command == "keywords":
+        from . import keywords as keywords_mod
+
+        if args.action == "todo":
+            # Always JSON: the reader is an agent that writes the keywords.
+            print(json.dumps(keywords_mod.todo(conn, root, limit=args.limit, doc=args.doc),
+                             ensure_ascii=False, indent=2))
+            return 0
+        if args.action == "import":
+            if not args.file:
+                print("atlas keywords import FILE  (JSON: {anchor: keywords})", file=sys.stderr)
+                return 2
+            try:
+                entries = json.loads(Path(args.file).read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError) as error:
+                print(f"atlas: cannot read {args.file}: {error}", file=sys.stderr)
+                return 1
+            result = keywords_mod.import_entries(conn, root, entries)
+            refresh(conn, root)
+            if as_json:
+                print(json.dumps(result, ensure_ascii=False, indent=2))
+            else:
+                print(f"Stored keywords for {result['stored']} section(s) in {result['file']} "
+                      f"({result['with_keywords']} in total).")
+                if result["unknown_anchors"]:
+                    print("  Unknown anchors (skipped): " + ", ".join(result["unknown_anchors"][:10]))
+            return 1 if result["unknown_anchors"] else 0
+        info = keywords_mod.status(conn, root)
+        if as_json:
+            print(json.dumps(info, ensure_ascii=False, indent=2))
+        else:
+            print(f"Keywords: {info['with_keywords']}/{info['sections']} sections, "
+                  f"{info['changed_since_written']} changed since written, "
+                  f"{info['orphaned_count']} for anchors that no longer exist")
+        return 0
     elif args.command == "check":
         from . import verify
 

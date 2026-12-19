@@ -216,7 +216,15 @@ def index_file(conn: sqlite3.Connection, root: Path, path: Path) -> int:
         ),
     )
 
+    from . import keywords as keywords_mod
+
+    extra = keywords_mod.load(root)
     for section in doc.sections:
+        # Search keywords from atlas-keywords.yml go into the `tags` column:
+        # searched (weight 2) and counted for coverage, never shown as text.
+        tags_value = " ".join(
+            part for part in (section.tags, keywords_mod.for_anchor(extra, section.anchor)) if part
+        ) or section.tags
         conn.execute(
             """
             INSERT INTO sections(anchor, doc_id, path, heading, level, breadcrumb,
@@ -227,7 +235,7 @@ def index_file(conn: sqlite3.Connection, root: Path, path: Path) -> int:
                 section.anchor, section.doc_id, section.path, section.heading,
                 section.level, section.breadcrumb, section.line_start, section.line_end,
                 section.body, len(section.body), section.part, section.parts,
-                section.tags,
+                tags_value,
             ),
         )
         for line_no, text, done, owner, tag in _extract_tasks(section.body):
@@ -266,7 +274,14 @@ def _extract_tasks(body: str):
 
 def refresh(conn: sqlite3.Connection, root: Path, force: bool = False) -> dict:
     """Incrementally sync the filesystem into the SQLite index."""
+    from . import keywords as keywords_mod
+
     files = discover(root)
+    # Changed keywords file: every section's tags may differ, so re-index all.
+    keywords_stamp = str(keywords_mod.mtime(root))
+    row = conn.execute("SELECT value FROM meta WHERE key='keywords_mtime'").fetchone()
+    if (row["value"] if row else "0.0") != keywords_stamp:
+        force = True
     known = {
         row["path"]: row
         for row in conn.execute("SELECT path, mtime, size, sha1 FROM docs").fetchall()
@@ -321,6 +336,11 @@ def refresh(conn: sqlite3.Connection, root: Path, force: bool = False) -> dict:
         "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
         (str(root),),
     )
+    conn.execute(
+        "INSERT INTO meta(key, value) VALUES('keywords_mtime', ?) "
+        "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+        (keywords_stamp,),
+    )
     conn.commit()
 
     return {
@@ -345,6 +365,12 @@ def open_index(root: Path, create: bool = True) -> sqlite3.Connection:
 
 def ensure_fresh(conn: sqlite3.Connection, root: Path) -> None:
     """Cheap staleness check: re-index only when files have changed."""
+    from . import keywords as keywords_mod
+
+    row = conn.execute("SELECT value FROM meta WHERE key='keywords_mtime'").fetchone()
+    if (row["value"] if row else "0.0") != str(keywords_mod.mtime(root)):
+        refresh(conn, root)
+        return
     docs = conn.execute("SELECT path, mtime, size FROM docs").fetchall()
     known = {row["path"]: (row["mtime"], row["size"]) for row in docs}
     files = discover(root)

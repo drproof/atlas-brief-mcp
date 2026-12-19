@@ -284,6 +284,31 @@ aliases:
 
 Each key adds its targets to any query containing it — no agent has to guess them again. The legacy location `.atlas/aliases.yml` is still read, but it lives in the git-ignored cache and cannot be shared.
 
+### Search keywords per section (`atlas-keywords.yml`)
+
+Synonyms are guessed per question by an agent that has not seen the docs. Keywords are written per section by an agent that has: it reads each section once and notes the everyday words and typical questions a reader would use for it. atlas calls no language model itself; your agent does the writing:
+
+```bash
+atlas keywords todo --limit 50        # JSON: sections without keywords (or edited since), with their text
+# the agent writes {anchor: "kw1 kw2 … | Typical question? Another?"} to batch.json
+atlas keywords import batch.json      # stores them in atlas-keywords.yml (commit it), re-indexes
+atlas keywords status                 # coverage; sections whose text changed since are listed in `todo` again
+```
+
+The keywords are searched like tags: they raise a section that shares no word with the question, but they are never shown as section text.
+
+Measured with the same evaluation as above, on the files that hold the questions' answers (468 sections of the larger game studio repo plus all of the other two projects, 573 sections in all). One agent pass wrote the keywords without seeing any question; nothing was tuned afterwards. Questions answered with blind synonyms retried after a weak result, as an agent would:
+
+| | development sets (136 answerable, 38 not covered) | sixth unseen set (28 answerable, 10 not covered) |
+|---|---|---|
+| right section at rank 1, no keywords → with keywords | 45 → **74** | 9 → **14** |
+| right section in the top 5 | 80 → **96** | 12 → **21** |
+| right section returned by `atlas_where` (with synonym retry) | 69 → **96** | 11 → **18** |
+| wrong section presented as confident | 33 → **26** | 9 → **7** |
+| not-covered questions flagged weak | 28 → 28 | 7 → 7 |
+
+This is the first change in this project that moved recall itself rather than the warning about it. The cost is one agent pass over the docs: about 1,000 tokens per section with the prompt above, so roughly 0.6 M tokens for these 573 sections. `--doc <id>` limits a pass to the documents people actually ask about. The questions in the sixth set were written by a separate agent from the docs, so they share its blind spots; on a corpus with all 2,898 sections the ranks will be somewhat lower, because more sections compete.
+
 ## 🔌 MCP Client Setup
 
 The server speaks standard MCP over `stdio`. Because `ATLAS_ROOT=.` resolves relative to the client's working directory, **one installation serves every project**.
@@ -434,11 +459,11 @@ atlas measure --questions my-questions.txt    # One question per line
 ## 🧪 Automated Tests
 
 ```bash
-uv run pytest -q                                           # 324 unit & integration tests (offline, no Google libraries needed)
+uv run pytest -q                                           # 328 unit & integration tests (offline, no Google libraries needed)
 uv run python scripts/smoke_mcp.py --root examples/demo    # End-to-end JSON-RPC MCP smoke test
 ```
 
-All 324 tests run completely offline, with or without the `[google]` extra installed. Every Google Docs & Sheets interaction is tested against deterministic fakes — including edge cases where the API swallows a write or lags on export.
+All 328 tests run completely offline, with or without the `[google]` extra installed. Every Google Docs & Sheets interaction is tested against deterministic fakes — including edge cases where the API swallows a write or lags on export.
 
 ## 📄 License
 

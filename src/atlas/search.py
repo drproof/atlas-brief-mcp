@@ -214,7 +214,7 @@ def _coverage(groups: list[list[str]], row, synonym_groups: list[list[str]] | No
     """
     if not groups:
         return 1.0
-    text = " ".join(str(row[key] or "") for key in ("heading", "breadcrumb", "body"))
+    text = " ".join(str(row[key] or "") for key in ("heading", "breadcrumb", "body", "tags"))
     hay = fold(text) + " " + fold_fts(text)
     found = sum(1 for group in groups if _group_in(group, hay))
     # Each synonym the section contains may stand in for one missing word:
@@ -290,7 +290,7 @@ def _query(conn: sqlite3.Connection, match: str):
     return conn.execute(
         """
         SELECT s.anchor, s.doc_id, s.path, s.heading, s.breadcrumb,
-               s.line_start, s.line_end, s.level, s.chars, s.body,
+               s.line_start, s.line_end, s.level, s.chars, s.body, s.tags,
                snippet(sections_fts, 2, '»', '«', '…', 14) AS snippet,
                bm25(sections_fts, 8.0, 4.0, 1.0, 2.0) AS score
         FROM sections_fts

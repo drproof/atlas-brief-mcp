@@ -211,7 +211,15 @@ atlas where "Wie funktioniert der Strom an Bord?" -s Energie -s Sicherung      #
 
 A section that contains a synonym counts as covering the missing question word, and a heading that names one ranks higher. Without synonyms, ranking is unchanged. The server instructions tell agents to retry with synonyms when a result comes back `"confidence": "low"` or with a heading that does not fit, and if it is *still* weak, the hint says the docs may not cover the topic at all.
 
-Measured on 24 real questions with known answers across three projects (16 German questions on two game design repos, 8 English questions on atlas itself, of which 5 are deliberately not covered by the docs): 19 correct without synonyms, 21 with synonyms on the first call. The two gains are exactly the cases plain search answered *confidently wrong* ("Strom" → weapons section, "verloren" → audio QA doc), which a low-confidence retry alone cannot catch. One question got worse ("Angriff" + "Kampf" → the audio doc's combat section).
+Measured on 24 real questions with known answers across three projects (16 German questions on two game design repos, 8 English questions on atlas itself, of which 5 are deliberately not covered by the docs; a hit counts when its heading or breadcrumb names the expected section):
+
+| | correct | wrong but presented as confident |
+|---|---|---|
+| no synonyms | 19 | 2 |
+| agent retries with synonyms after a weak result | 21 | — |
+| synonyms on the first call | 22 | — |
+
+A hit is also flagged weak when a word of the question occurs nowhere in the docs (the project has no "Matchmaking") and no synonym stands in for it. That halved confidently wrong answers (4 → 2) at the price of 2 correct English answers flagged weak, which costs the agent one extra ~60-token call. Separable German participles reach their noun ("aufgelöst" → "Auflösung"). These weights are tuned on those 24 questions; treat the numbers as indicative, not as a benchmark.
 
 For words that come up again and again, teach the project once, in a file you commit:
 
@@ -375,11 +383,11 @@ atlas measure --questions my-questions.txt    # One question per line
 ## 🧪 Automated Tests
 
 ```bash
-uv run pytest -q                                           # 303 unit & integration tests (offline, no Google libraries needed)
+uv run pytest -q                                           # 307 unit & integration tests (offline, no Google libraries needed)
 uv run python scripts/smoke_mcp.py --root examples/demo    # End-to-end JSON-RPC MCP smoke test
 ```
 
-All 303 tests run completely offline, with or without the `[google]` extra installed. Every Google Docs & Sheets interaction is tested against deterministic fakes — including edge cases where the API swallows a write or lags on export.
+All 307 tests run completely offline, with or without the `[google]` extra installed. Every Google Docs & Sheets interaction is tested against deterministic fakes — including edge cases where the API swallows a write or lags on export.
 
 ## 📄 License
 

@@ -214,3 +214,67 @@ def test_mcp_tools_expose_synonyms():
     for name in ("atlas_where", "atlas_search"):
         assert "synonyms" in tools[name].inputSchema["properties"], name
     assert "synonyms" in mcp_server.INSTRUCTIONS
+
+
+def test_separable_participle_reaches_the_noun():
+    from atlas.normalize import terms
+
+    assert "auflos" in terms("Wie wird ein Angriff aufgelöst?")
+    assert "angriff" in terms("Wer hat angegriffen?")
+    assert terms("Wie ist das Gewicht?") == ["gewicht"]  # nouns with ge…t stay untouched
+
+
+def _combat_project(tmp_path):
+    """An audio doc repeats 'Kampf'/'Schaden'; the GDD section answers the question."""
+    root = tmp_path / "combat"
+    (root / "docs").mkdir(parents=True)
+    (root / "docs" / "AudioDesign.md").write_text(
+        "# Sounddesign\n\n## Kampf (Rundenbasiert)\n\n"
+        + "Kampf-Treffer, Kampf-Schaden, Schaden-Ticks, Kampf-Musik, Schaden-Sting. " * 8
+        + "Jeder Angriff hat einen Sound.\n",
+        encoding="utf-8",
+    )
+    (root / "docs" / "GDD.md").write_text(
+        "# Game Design\n\n## Kampf-Auflösung\n\n"
+        "Reihenfolge: würfeln, Treffer prüfen, Rüstung abziehen, dann Rückstoß.\n\n"
+        "## Shop\n\nTränke kosten 25 Gold.\n",
+        encoding="utf-8",
+    )
+    conn = indexer.open_index(root)
+    indexer.refresh(conn, root, force=True)
+    return conn
+
+
+def test_broad_synonyms_do_not_outrank_the_answering_section(tmp_path):
+    conn = _combat_project(tmp_path)
+    question = "Wie wird ein Angriff aufgelöst?"
+    for synonyms in (None, ["Kampf", "Attacke", "Schaden"]):
+        hit = json.loads(search_mod.where(conn, question, synonyms=synonyms))
+        assert hit["heading"] == "Kampf-Auflösung", synonyms
+
+
+def test_question_word_absent_from_docs_is_weak_unless_a_synonym_covers_it(tmp_path):
+    _, conn = _vocab_gap_project(tmp_path)
+    # 'Waffen' and 'Bord' match, but 'Matchmaking' occurs nowhere: not a confident answer.
+    hit = json.loads(search_mod.where(conn, "Welche Waffen und welches Matchmaking gibt es an Bord?"))
+    assert hit.get("found") is False or hit["confidence"] == "low"
+
+    # 'Kälteschlaf' is unknown too, but the caller's synonym is in the section.
+    hit = json.loads(search_mod.where(conn, "Kälteschlaf pro Modul", synonyms=["Energie"]))
+    assert hit["heading"] == "Energie- & Sicherungs-System"
+    assert "confidence" not in hit
+
+
+def test_english_inflection_is_not_an_unknown_word(tmp_path):
+    root = tmp_path / "en"
+    (root / "docs").mkdir(parents=True)
+    (root / "docs" / "sheets.md").write_text(
+        "# Sheets\n\n## Cell updates\n\nCells update by row key and column name.\n\n"
+        "## Other\n\nUnrelated text about exports.\n",
+        encoding="utf-8",
+    )
+    conn = indexer.open_index(root)
+    indexer.refresh(conn, root, force=True)
+    hit = json.loads(search_mod.where(conn, "How are cells updated?"))
+    assert hit["heading"] == "Cell updates"
+    assert "confidence" not in hit

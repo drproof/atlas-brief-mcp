@@ -137,6 +137,27 @@ def _split_camel(raw_token: str) -> list[str]:
     return parts if len(parts) > 1 else []
 
 
+_SEPARABLE_PARTICIPLE_RE = re.compile(
+    r"^(ab|an|auf|aus|bei|ein|fest|her|hin|mit|nach|vor|weg|zu|zuruck|zusammen)"
+    r"ge([a-z]{3,}?)(et|t|en)$"
+)
+
+
+def _separable_participle_base(token: str) -> str | None:
+    """'aufgelost' -> 'auflos', 'angegriffen' -> 'angriff', 'eingestellt' -> 'einstell'.
+
+    German participles of separable verbs put 'ge' between prefix and stem, so
+    the question's "aufgelöst" never prefix-matches the docs' "Auflösung". Only
+    separable prefixes are handled: a bare 'ge…t' rule would also cut nouns
+    such as 'Gewicht'.
+    """
+    match = _SEPARABLE_PARTICIPLE_RE.match(token)
+    if not match:
+        return None
+    base = match.group(1) + match.group(2)
+    return base if len(base) >= 5 else None
+
+
 def terms(query: str) -> list[str]:
     """Return search terms with stop words removed, folded, deduplicated, longest first."""
     raw_tokens = TOKEN_RE.findall(query or "")
@@ -187,6 +208,10 @@ def terms(query: str) -> list[str]:
         fts_tok = fold_fts(stripped_raw)
         if fts_tok != token:
             candidates.append(fts_tok)
+        for form in (token, fts_tok):
+            base = _separable_participle_base(form)
+            if base:
+                candidates.append(base)
 
         if "-" in stripped_raw:
             closed_raw = stripped_raw.replace("-", "").replace("_", "")

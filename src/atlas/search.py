@@ -88,6 +88,10 @@ def run_search(
     wanted = terms(" ".join([query, *synonyms]))
     groups = _specific_groups(conn, _term_groups(query))
     synonym_groups = [group for group in (terms(item) for item in synonyms) if group]
+    # Question words the docs never use ('Matchmaking' in a project without
+    # multiplayer). A section can't confidently answer a question about them,
+    # however many filler words it shares — unless a synonym stands in.
+    unknown = [group for group in groups if not _occurs(conn, group)]
     # Include hyphen-split parts, de-digraphed umlauts ('ruestungs' -> 'rustung'),
     # and Fugen-stripped stems for the heading boost.
     wanted_parts: set[str] = set()
@@ -115,8 +119,12 @@ def run_search(
             # Synonyms are the caller's explicit guess at the docs' wording: a
             # heading that uses them ("Energie- & Sicherungs-System" for "Strom")
             # is the likeliest answer. Without synonyms ranking is unchanged.
-            named = sum(1 for group in synonym_groups if _group_in(group, heading_folded))
-            score *= 1 + 0.35 * named
+            if synonym_groups:
+                named = sum(1 for group in synonym_groups if _group_in(group, heading_folded))
+                # ...but the question's own words outrank guesses: 'Kampf-Auflösung'
+                # (names 'aufgelöst') beats 'Kampf (Rundenbasiert)' in an audio doc.
+                own = sum(1 for group in groups if _group_in(group, heading_folded))
+                score *= 1 + 0.35 * named + 0.25 * own
         if row["level"] == 2:
             score *= 1.1
         # Table-of-contents lines ('Tab 1 … Tab 2 …') list every keyword in the
@@ -139,7 +147,7 @@ def run_search(
             "snippet": clean_snippet(row["snippet"] or ""),
             "score": round(score, 3),
             "coverage": coverage,
-            **({"weak": True} if len(groups) >= 2 and coverage < WEAK_COVERAGE else {}),
+            **({"weak": True} if _is_weak_row(groups, unknown, synonym_groups, coverage, row) else {}),
         })
 
     results.sort(key=lambda item: item["score"])
@@ -215,6 +223,46 @@ def _coverage(groups: list[list[str]], row, synonym_groups: list[list[str]] | No
         present = sum(1 for group in synonym_groups if _group_in(group, hay))
         found = min(len(groups), found + present)
     return round(found / len(groups), 2)
+
+
+def _is_weak_row(groups, unknown, synonym_groups, coverage, row) -> bool:
+    if len(groups) >= 2 and coverage < WEAK_COVERAGE:
+        return True
+    if unknown and len(groups) >= 2:
+        if not synonym_groups:
+            return True
+        text = " ".join(str(row[key] or "") for key in ("heading", "breadcrumb", "body"))
+        hay = fold(text) + " " + fold_fts(text)
+        return not any(_group_in(group, hay) for group in synonym_groups)
+    return False
+
+
+def _occurs(conn: sqlite3.Connection, group: list[str]) -> bool:
+    """True if any variant of the word starts a term in the index (prefix match, like the query)."""
+    forms: set[str] = set()
+    for variant in group:
+        for form in (variant, fold_fts(variant), _de_digraph(variant)):
+            forms.add(form)
+            # English inflection only ('updated' -> 'update', 'stored' -> 'store'):
+            # a German verb ending must not turn 'dauert' into a match for 'Dauer'
+            # and hide that the hit answers something else.
+            for suffix, repl in (("ied", "y"), ("ies", "y"), ("ing", ""), ("ed", ""),
+                                 ("ed", "e"), ("es", ""), ("s", "")):
+                if form.endswith(suffix) and len(form) - len(suffix) >= 3:
+                    forms.add(form[: -len(suffix)] + repl)
+    for form in sorted(forms):
+        if not form:
+            continue
+        try:
+            row = conn.execute(
+                "SELECT 1 FROM fts_vocab WHERE term >= ? AND term < ? LIMIT 1",
+                (form, form + "\U0010ffff"),
+            ).fetchone()
+        except sqlite3.Error:
+            return True
+        if row:
+            return True
+    return False
 
 
 def _group_in(group: list[str], hay: str) -> bool:

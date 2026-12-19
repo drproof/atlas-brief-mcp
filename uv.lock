@@ -35,13 +35,17 @@ wheels = [
 
 [[package]]
 name = "atlas-brief-mcp"
-version = "0.6.0"
+version = "0.7.0"
 source = { editable = "." }
 dependencies = [
-    { name = "google-api-python-client" },
-    { name = "google-auth-oauthlib" },
     { name = "mcp" },
     { name = "pyyaml" },
+]
+
+[package.optional-dependencies]
+google = [
+    { name = "google-api-python-client" },
+    { name = "google-auth-oauthlib" },
 ]
 
 [package.dev-dependencies]
@@ -51,11 +55,12 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "google-api-python-client", specifier = ">=2.201.0" },
-    { name = "google-auth-oauthlib", specifier = ">=1.5.0" },
+    { name = "google-api-python-client", marker = "extra == 'google'", specifier = ">=2.201.0" },
+    { name = "google-auth-oauthlib", marker = "extra == 'google'", specifier = ">=1.5.0" },
     { name = "mcp", specifier = ">=1.2,<2" },
     { name = "pyyaml", specifier = ">=6.0" },
 ]
+provides-extras = ["google"]
 
 [package.metadata.requires-dev]
 dev = [{ name = "pytest", specifier = ">=8.0" }]

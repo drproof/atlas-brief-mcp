@@ -1,6 +1,6 @@
 [project]
 name = "atlas-brief-mcp"
-version = "0.6.0"
+version = "0.7.0"
 description = "Local MCP index for project documentation: token-saving BM25 search, verified status lines, and multi-language code wiring gate"
 readme = "README.md"
 license = { file = "LICENSE" }
@@ -31,10 +31,16 @@ classifiers = [
     "Topic :: Software Development :: Quality Assurance",
 ]
 dependencies = [
-    "google-api-python-client>=2.201.0",
-    "google-auth-oauthlib>=1.5.0",
     "mcp>=1.2,<2",
     "pyyaml>=6.0",
+]
+
+[project.optional-dependencies]
+# Google Docs/Sheets sync. The offline core (Markdown index, wiring gate,
+# local Work Orders) does not need these heavy client libraries.
+google = [
+    "google-api-python-client>=2.201.0",
+    "google-auth-oauthlib>=1.5.0",
 ]
 
 [project.scripts]

@@ -13,6 +13,9 @@ Honesty rules enforced by the code:
 * Auto-generated questions include the section heading and therefore part of
   the answer. The report states this caveat instead of presenting the number
   as an independent benchmark.
+* atlas is not free: its tool definitions and server instructions sit in the
+  context of **every** session, asked or not. The report states that fixed
+  cost and the number of questions needed to earn it back.
 """
 
 from __future__ import annotations
@@ -138,6 +141,40 @@ def measure_code(root, sample: int = 8) -> dict:
     }
 
 
+def tool_overhead_tokens() -> dict:
+    """Fixed context cost per session: every tool schema plus the server instructions."""
+    import asyncio
+
+    from . import mcp_server
+
+    tools = asyncio.run(mcp_server.mcp.list_tools())
+    schema_text = json.dumps(
+        [
+            {"name": t.name, "description": t.description, "inputSchema": t.inputSchema}
+            for t in tools
+        ],
+        ensure_ascii=False,
+    )
+    tool_tokens = _tokens(schema_text)
+    instruction_tokens = _tokens(mcp_server.INSTRUCTIONS)
+    return {
+        "tools": len(tools),
+        "tool_tokens": tool_tokens,
+        "instruction_tokens": instruction_tokens,
+        "total": tool_tokens + instruction_tokens,
+    }
+
+
+def _break_even(overhead: int, naive_total: int, atlas_total: int, answered: int) -> int | None:
+    """Questions per session after which the fixed cost is paid back (None = never)."""
+    if not answered:
+        return None
+    saved_per_question = (naive_total - atlas_total) / answered
+    if saved_per_question <= 0:
+        return None
+    return max(1, -(-overhead // int(saved_per_question or 1)))
+
+
 def measure(root, conn, questions: list[str] | None = None, sample: int = 8) -> dict:
     """Compare the naive full-read path against the indexed path for each question (and code symbols)."""
     baseline, docs = document_tokens(conn)
@@ -174,6 +211,10 @@ def measure(root, conn, questions: list[str] | None = None, sample: int = 8) -> 
 
     answered = len(rows) - missed
     code_report = measure_code(root, sample=sample)
+    overhead = tool_overhead_tokens()
+    overhead["break_even_questions"] = _break_even(
+        overhead["total"], naive_total, atlas_total, answered
+    )
     return {
         "documents": docs,
         "baseline_tokens": baseline,
@@ -185,6 +226,7 @@ def measure(root, conn, questions: list[str] | None = None, sample: int = 8) -> 
         "saved": round(1 - atlas_total / naive_total, 3) if naive_total else 0.0,
         "rows": rows,
         "code": code_report,
+        "overhead": overhead,
         "generated_questions": generated,
         "caveat": (
             "Questions were derived from section headings, so each one contains "
@@ -224,6 +266,22 @@ def render(payload: dict, limit: int = 12) -> str:
         f"{payload['answered']}/{payload['questions']} answered"
         + (f", {payload['missed']} without a hit" if payload["missed"] else ""),
     ]
+    overhead = payload.get("overhead") or {}
+    if overhead:
+        even = overhead.get("break_even_questions")
+        lines += [
+            "",
+            f"Fixed cost per session: ~{overhead['total']:,} tokens "
+            f"({overhead['tools']} tool definitions ~{overhead['tool_tokens']:,} + "
+            f"instructions ~{overhead['instruction_tokens']:,}), paid even when no "
+            "question is asked.",
+            (
+                f"Pays for itself from question {even} on (against the full-read baseline; "
+                "a targeted Grep baseline would take longer)."
+                if even else
+                "No net saving against the baseline in this run."
+            ),
+        ]
     if payload["caveat"]:
         lines += ["", payload["caveat"]]
 

@@ -63,7 +63,7 @@ That check runs **before** any network or filesystem write, so it costs nothing 
 
 All numbers below were measured with `atlas measure` on a real production project (5-tab specification document, 124 sections, 218 source files) — no synthetic estimates.
 
-> **Read these numbers fairly.** The baseline is reading whole files. A careful agent with targeted `Grep` + partial reads lands somewhere in between, and the default questions are derived from section headings, which favours the index. The token cost of the 16 tool definitions in every session is not included. Run `atlas measure --questions` with your own questions for a number that applies to you.
+> **Read these numbers fairly.** The baseline is reading whole files. A careful agent with targeted `Grep` + partial reads lands somewhere in between, and the default questions are derived from section headings, which favours the index. The table does not include atlas's own fixed cost: the 16 tool definitions plus instructions take **~6,900 tokens in every session**, whether a question is asked or not. `atlas measure` now prints that cost and the number of questions after which it pays for itself (≈20 on the small demo project; far fewer on large doc sets). Run `atlas measure --questions` with your own questions for a number that applies to you.
 
 | Task | Naive File Read (`Read` / `Grep`) | With `atlas` (SQLite FTS5 + AST/Regex) | Token Reduction |
 |---|---:|---:|---:|
@@ -118,7 +118,12 @@ pip install atlas-brief-mcp
 
 # Or run directly without installing via uvx
 uvx --from atlas-brief-mcp atlas --help
+
+# Need Google Docs / Sheets sync? Add the optional extra
+uv tool install "atlas-brief-mcp[google]"
 ```
+
+The core install is just `mcp` + `pyyaml`. The Google client libraries are only pulled in by the `[google]` extra; without it, every Google command tells you how to install it instead of failing with a traceback.
 
 > **PATH note:** If `atlas` is not found after `uv tool install`, run `uv tool update-shell` once (or add `~/.local/bin` / `%USERPROFILE%\.local\bin` to your `PATH`).
 
@@ -272,6 +277,8 @@ Same block as above. On Windows, use `"command": "atlas.exe"` if the bare comman
 
 ## ☁️ Google Docs & Sheets (Optional)
 
+Requires the extra: `uv tool install "atlas-brief-mcp[google]"` (for `uvx`: `--from "atlas-brief-mcp[google]"`).
+
 `atlas` uses a clean role split when connected to Google Workspace:
 
 - **Google Docs = Read-Only Design Source (GDD):** `atlas sync` exports multi-tab GDDs into `.atlas/cache/` for fast FTS5 search (`atlas_where`, `atlas_search`, `atlas_read`) without letting agents live-edit design prose or fight Drive export lag.
@@ -295,7 +302,7 @@ You don't have to take our benchmark numbers on faith — run the exact same mea
 ```bash
 cd your-project
 atlas init          # Or point at existing docs
-atlas measure       # Compares naive full-doc read vs. atlas index per question
+atlas measure       # Naive full-doc read vs. atlas index per question, plus atlas's fixed per-session cost
 ```
 
 ```text
@@ -330,11 +337,11 @@ atlas measure --questions my-questions.txt    # One question per line
 ## 🧪 Automated Tests
 
 ```bash
-uv run pytest -q                                           # 276 unit & integration tests (offline)
+uv run pytest -q                                           # 279 unit & integration tests (offline, no Google libraries needed)
 uv run python scripts/smoke_mcp.py --root examples/demo    # End-to-end JSON-RPC MCP smoke test
 ```
 
-All 276 tests run completely offline. Every Google Docs & Sheets interaction is tested against deterministic fakes — including edge cases where the API swallows a write or lags on export.
+All 279 tests run completely offline, with or without the `[google]` extra installed. Every Google Docs & Sheets interaction is tested against deterministic fakes — including edge cases where the API swallows a write or lags on export.
 
 ## 📄 License
 

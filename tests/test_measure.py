@@ -154,3 +154,40 @@ def test_measure_code_ignores_test_functions(small_project):
     assert "test_something_huge" not in symbols
 
 
+
+
+def test_measure_reports_fixed_tool_overhead(small_project):
+    """The tool schemas sit in every session — the report must not hide that cost."""
+    root, conn = small_project
+
+    payload = measure.measure(root, conn)
+    overhead = payload["overhead"]
+
+    assert overhead["tools"] == 16
+    assert overhead["tool_tokens"] > 1_000
+    assert overhead["total"] == overhead["tool_tokens"] + overhead["instruction_tokens"]
+    assert "Fixed cost per session" in measure.render(payload)
+
+
+def test_break_even_counts_questions_needed_to_repay_overhead():
+    assert measure._break_even(1_000, naive_total=1_000, atlas_total=200, answered=4) == 5
+    assert measure._break_even(1_000, naive_total=100, atlas_total=200, answered=4) is None
+    assert measure._break_even(1_000, naive_total=0, atlas_total=0, answered=0) is None
+
+
+def test_google_extra_missing_gives_install_hint(monkeypatch):
+    """Without the `[google]` extra the offline core works; Google calls say how to fix it."""
+    import builtins
+
+    from atlas import gdocs
+
+    real_import = builtins.__import__
+
+    def fake_import(name, *args, **kwargs):
+        if name.startswith(("google", "googleapiclient")):
+            raise ImportError(name)
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", fake_import)
+    with pytest.raises(gdocs.SyncError, match=r"atlas-brief-mcp\[google\]"):
+        gdocs.require_google()

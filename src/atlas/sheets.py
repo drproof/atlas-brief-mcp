@@ -307,6 +307,7 @@ def read_back(service, spreadsheet_id: str, tab: str, cells: list[str]) -> dict[
 # --------------------------------------------------------------------------
 
 def _service(client_secret: str | None = None, write: bool = True):
+    gdocs.require_google()
     from googleapiclient.discovery import build
 
     wanted = gdocs.SHEET_WRITE_SCOPES if write else gdocs.READ_SCOPES

@@ -82,6 +82,27 @@ class SyncError(RuntimeError):
     """Error with a clear actionable instruction for the user."""
 
 
+GOOGLE_INSTALL_HINT = (
+    "Google Docs/Sheets support is an optional extra. Install it with "
+    "`uv tool install \"atlas-brief-mcp[google]\"` (or "
+    "`pip install \"atlas-brief-mcp[google]\"`). Local Markdown works without it."
+)
+
+
+def require_google() -> None:
+    """Fail with an install hint instead of an ImportError traceback.
+
+    The offline core (index, wiring gate, local Work Orders) needs none of the
+    Google client libraries, so they are an extra, not a hard dependency.
+    """
+    try:
+        import google.auth  # noqa: F401
+        import google_auth_oauthlib  # noqa: F401
+        import googleapiclient  # noqa: F401
+    except ImportError as error:
+        raise SyncError(GOOGLE_INSTALL_HINT) from error
+
+
 # --------------------------------------------------------------------------
 # Credentials
 # --------------------------------------------------------------------------
@@ -124,6 +145,7 @@ def token_scopes() -> list[str]:
 
 def load_credentials(interactive: bool = False, client_secret: str | None = None,
                      scopes: list[str] | None = None):
+    require_google()
     from google.auth.transport.requests import Request
     from google.oauth2.credentials import Credentials
 
@@ -221,6 +243,7 @@ def _explain(error: Exception) -> str:
 
 
 def build_services(creds):
+    require_google()
     from googleapiclient.discovery import build
 
     drive = build("drive", "v3", credentials=creds, cache_discovery=False)

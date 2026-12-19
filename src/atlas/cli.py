@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 
 from . import search as search_mod
-from .config import cache_dir, find_root
+from .config import find_root
 from .indexer import open_index, refresh, stats
 
 
@@ -308,10 +308,11 @@ def main(argv: list[str] | None = None) -> int:
     root = find_root(getattr(args, "root", None))
     as_json = bool(getattr(args, "json", False))
 
-    # Project synonyms for search (.atlas/aliases.yml), mtime-checked.
+    # Project synonyms for search (atlas-aliases.yml), mtime-checked.
     from . import normalize
+    from .config import aliases_path
 
-    normalize.load_aliases(cache_dir(root) / "aliases.yml")
+    normalize.load_aliases(aliases_path(root))
 
     if args.command == "serve":
         from . import mcp_server

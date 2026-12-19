@@ -98,3 +98,43 @@ def test_adr_folder_is_indexed(tmp_path):
     (tmp_path / "adr").mkdir()
     (tmp_path / "adr" / "0001-use-sqlite.md").write_text("# Use SQLite\n\nBecause.\n", encoding="utf-8")
     assert "0001-use-sqlite.md" in {path.name for path in config.discover(tmp_path)}
+
+
+def test_monorepo_nested_docs_and_subproject_readmes_are_indexed(tmp_path):
+    """A real monorepo kept 81 docs under games/x/docs — none were indexed before."""
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "ARCHITECTURE.md").write_text("# Arch\n\nTop.\n", encoding="utf-8")
+    nested = tmp_path / "games" / "dungeon" / "docs"
+    nested.mkdir(parents=True)
+    (nested / "GDD.md").write_text("# GDD\n\n## Combat\n\nArmor reduces damage.\n", encoding="utf-8")
+    (tmp_path / "backend").mkdir()
+    (tmp_path / "backend" / "README.md").write_text("# Backend\n\nRun uvicorn.\n", encoding="utf-8")
+    vendored = tmp_path / "frontend" / "node_modules" / "pkg" / "docs"
+    vendored.mkdir(parents=True)
+    (vendored / "README.md").write_text("# Foreign\n", encoding="utf-8")
+
+    found = {p.relative_to(tmp_path).as_posix() for p in config.discover(tmp_path)}
+    assert "games/dungeon/docs/GDD.md" in found
+    assert "backend/README.md" in found
+    assert "docs/ARCHITECTURE.md" in found
+    assert not any("node_modules" in rel for rel in found)
+
+
+def test_aliases_live_in_a_versioned_root_file(tmp_path):
+    from atlas import normalize
+
+    (tmp_path / "atlas-aliases.yml").write_text(
+        "aliases:\n  strom: [energie]\n", encoding="utf-8")
+    assert config.aliases_path(tmp_path).name == "atlas-aliases.yml"
+    normalize.load_aliases(config.aliases_path(tmp_path))
+    try:
+        assert "energie" in normalize.terms("Wie funktioniert der Strom?")
+    finally:
+        normalize.load_aliases(tmp_path / "missing.yml")
+
+
+def test_legacy_alias_location_still_works(tmp_path):
+    legacy = tmp_path / ".atlas"
+    legacy.mkdir()
+    (legacy / "aliases.yml").write_text("aliases:\n  hp: [hitpoints]\n", encoding="utf-8")
+    assert config.aliases_path(tmp_path) == legacy / "aliases.yml"

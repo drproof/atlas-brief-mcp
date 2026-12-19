@@ -930,7 +930,10 @@ def render(
         wiring += f"; {usage['test_count']} in tests (not counted)"
     lines.append(wiring)
 
-    if hits and total == 0:
+    bound_by = verify._framework_bindings(root, hits) if hits and total == 0 else []
+    if bound_by:
+        lines.append(f"  (no call in code, but bound by {bound_by[0]} — the framework is the caller)")
+    elif hits and total == 0:
         lines.append("")
         lines.append(
             f"⚠ '{symbol}' is defined, but NEVER called or bound — "

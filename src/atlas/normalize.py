@@ -19,13 +19,13 @@ _FOLD_FTS_ESZETT = str.maketrans({
     "á": "a", "à": "a", "é": "e", "è": "e", "í": "i", "ó": "o", "ú": "u",
 })
 
-# Project aliases from .atlas/aliases.yml: what the agent types -> what the GDD calls it.
+# Project aliases from atlas-aliases.yml: what the agent types -> what the docs call it.
 _ALIASES: dict[str, list[str]] = {}
 _ALIAS_MTIME: float = -1.0
 
 
 def load_aliases(path) -> int:
-    """Load `.atlas/aliases.yml` (key: search term, value: list of target terms).
+    """Load `atlas-aliases.yml` (`aliases:` mapping of search term -> list of target terms).
 
     The file belongs in the project, not the tool: only the project's GDD knows
     which synonyms make sense. Reloaded when modified (mtime check).

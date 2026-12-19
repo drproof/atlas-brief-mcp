@@ -154,6 +154,25 @@ def symbol_guards(root, conn=None) -> dict[str, list[dict]]:
     return guards
 
 
+def _framework_bindings(root, definitions: list[dict]) -> list[str]:
+    """Binding decorators above any of the symbol's definitions."""
+    from pathlib import Path
+
+    from .bootstrap import binding_decorators
+
+    found: list[str] = []
+    for definition in definitions:
+        try:
+            text = (Path(root) / definition["path"]).read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        lines = text.replace("\r\n", "\n").split("\n")
+        index = int(definition["line"]) - 1
+        if 0 <= index < len(lines):
+            found.extend(binding_decorators(lines, index))
+    return found
+
+
 def check(root, symbols: list[str]) -> dict:
     """Check each symbol for definition and wiring. No network, no index."""
     report = []
@@ -168,6 +187,7 @@ def check(root, symbols: list[str]) -> dict:
         exact = [d for d in definitions if d["symbol"] == symbol]
         usage = code.references(root, symbol, limit=3)
         bound = usage["call_count"] + usage["ref_count"]
+        decorators = _framework_bindings(root, exact)
 
         entry = {
             "symbol": symbol,
@@ -177,8 +197,11 @@ def check(root, symbols: list[str]) -> dict:
             "calls": usage["call_count"],
             "refs": usage["ref_count"],
             "tests": usage["test_count"],
-            "ok": bool(exact) and bound > 0,
+            "ok": bool(exact) and (bound > 0 or bool(decorators)),
         }
+        if decorators:
+            # `@app.post(...)`, `@mcp.tool()`: the framework is the caller.
+            entry["bound_by"] = decorators
         if len(exact) > 1:
             # Wiring is counted by name: with several definitions a caller of
             # one also "wires" the others. Say so instead of claiming certainty.
@@ -235,6 +258,8 @@ def summary(result: dict) -> str:
         )
         if entry.get("tests"):
             line += f", {entry['tests']} in tests (not counted)"
+        if entry.get("bound_by"):
+            line += f", bound by {entry['bound_by'][0]}"
         lines.append(line)
         if entry.get("ambiguous"):
             lines.append(

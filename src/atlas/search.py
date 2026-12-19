@@ -465,7 +465,8 @@ def where(conn: sqlite3.Connection, topic: str, max_chars: int = 400) -> str:
         payload["hint"] = (
             f"Weak match: the section contains {int(top['coverage'] * 100)}% of the "
             "question's terms. Check the alternatives, rephrase, or read the "
-            "likely source file directly."
+            "likely source file directly. If the docs use another word for it, "
+            "add a synonym to atlas-aliases.yml."
         )
     text = _dumps(payload)
     # The breadcrumb is the most valuable extra context ("which tab?"), so drop

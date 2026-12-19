@@ -64,8 +64,79 @@ def find_root(explicit: str | None = None) -> Path:
     return cwd
 
 
+ALIASES_FILE = "atlas-aliases.yml"
+
+
+def aliases_path(root: Path) -> Path:
+    """Project synonyms: `atlas-aliases.yml` in the project root, versioned with Git.
+
+    Falls back to the legacy `.atlas/aliases.yml`. That location lives in the
+    git-ignored cache folder, so a team could never share its synonyms.
+    """
+    primary = root / ALIASES_FILE
+    if primary.exists():
+        return primary
+    legacy = cache_dir(root) / "aliases.yml"
+    return legacy if legacy.exists() else primary
+
+
 def index_path(root: Path) -> Path:
     return cache_dir(root) / "index.sqlite"
+
+
+# Never descend into these while looking for nested documentation folders:
+# dependencies, build output and caches can hold thousands of foreign READMEs.
+_NESTED_SKIP = frozenset({
+    "node_modules", "vendor", "third_party", "site-packages", "venv", "env",
+    "build", "dist", "target", "out", "bin", "obj", "__pycache__", "addons",
+}) | frozenset(DEFAULT_EXCLUDES)
+NESTED_DOC_DEPTH = 4
+
+
+def nested_doc_dirs(root: Path, max_depth: int = NESTED_DOC_DEPTH) -> list[Path]:
+    """Return doc folders below the top level: `games/x/docs`, `services/api/specs` …
+
+    Monorepos keep documentation next to each sub-project. Looking only at the
+    top level indexed one generated file in a real 270-document repository.
+    Top-level doc folders are handled by `doc_dirs`; a folder already inside a
+    doc folder is covered by it and not listed again.
+    """
+    found: list[Path] = []
+    for dirpath, dirnames, _files in os.walk(root, onerror=lambda _e: None):
+        current = Path(dirpath)
+        depth = len(current.relative_to(root).parts)
+        keep = []
+        for name in sorted(dirnames):
+            if name.startswith(".") or name.lower() in _NESTED_SKIP:
+                continue
+            if name.lower() in DOC_DIRS and depth >= 1:
+                found.append(current / name)
+                continue  # its contents are walked by `discover`
+            if depth == 0 and name.lower() in DOC_DIRS:
+                continue  # top-level doc folder: already in `doc_dirs`
+            if depth + 1 < max_depth:
+                keep.append(name)
+        dirnames[:] = keep
+    return found
+
+
+def subproject_readmes(root: Path) -> list[Path]:
+    """README.md of first-level sub-projects (`backend/README.md`, `frontend/README.md`)."""
+    readmes: list[Path] = []
+    try:
+        children = sorted(root.iterdir())
+    except OSError:
+        return readmes
+    for child in children:
+        if (not child.is_dir() or child.name.startswith(".")
+                or child.name.lower() in _NESTED_SKIP or child.name.lower() in DOC_DIRS):
+            continue
+        for name in ("README.md", "readme.md", "Readme.md"):
+            candidate = child / name
+            if candidate.is_file():
+                readmes.append(candidate)
+                break
+    return readmes
 
 
 def doc_dirs(root: Path) -> list[Path]:
@@ -75,6 +146,9 @@ def doc_dirs(root: Path) -> list[Path]:
     and is only read, never written to directly.
     """
     found = [root / d for d in DOC_DIRS if (root / d).is_dir()]
+    for nested in nested_doc_dirs(root):
+        if nested not in found:
+            found.append(nested)
     for cdir in (root / CACHE_DIR / "cache", root / LEGACY_CACHE_DIR / "cache"):
         if cdir.is_dir() and cdir not in found:
             found.append(cdir)
@@ -115,7 +189,9 @@ def discover(root: Path, excludes: tuple[str, ...] = DEFAULT_EXCLUDES,
     `include_root_docs` adds top-level docs (README.md …) for search. Writers
     pass False: a Work Order status line never belongs in a README.
     """
-    files: list[Path] = list(root_docs(root)) if include_root_docs else []
+    files: list[Path] = (
+        list(root_docs(root)) + subproject_readmes(root) if include_root_docs else []
+    )
     for base in doc_dirs(root):
         for dirpath, dirnames, filenames in os.walk(base):
             dirnames[:] = [

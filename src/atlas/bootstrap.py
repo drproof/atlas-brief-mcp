@@ -390,6 +390,45 @@ def _has_decorator(lines: list[str], start: int) -> bool:
     return False
 
 
+# Decorators/attributes that change *how* a function works but never register it
+# anywhere: a `@staticmethod` nobody calls is as dead as a plain function.
+NON_BINDING_DECORATORS = frozenset({
+    "staticmethod", "classmethod", "property", "cached_property", "override",
+    "abstractmethod", "wraps", "lru_cache", "cache", "overload", "final",
+    "deprecated", "dataclass", "total_ordering", "contextmanager",
+    "asynccontextmanager", "singledispatch", "inline", "allow", "must_use",
+    "obsolete", "methodimpl", "suppress", "suppresswarnings", "jvmstatic",
+    "discardableresult", "objc", "nonnull", "nullable", "warning",
+})
+
+
+def binding_decorators(lines: list[str], start: int) -> list[str]:
+    """Decorators/attributes above a definition that bind it to a framework.
+
+    `@app.post("/api")`, `@mcp.tool()`, `@pytest.fixture`, `[HttpGet]`, `@rpc`
+    make the framework the caller — the wiring gate must accept them.
+    `@staticmethod`, `@lru_cache`, `#[inline]` … do not (NON_BINDING_DECORATORS).
+    """
+    found: list[str] = []
+    line = lines[start]
+    def_indent = len(line) - len(line.lstrip())
+    index = start - 1
+    while index >= 0:
+        current = lines[index]
+        if not current.strip():
+            break
+        stripped = current.strip()
+        if stripped.startswith(("@", "#[")) or (stripped.startswith("[") and stripped.endswith("]")):
+            name = re.split(r"[(\s\]]", stripped.lstrip("@#[").strip(), maxsplit=1)[0]
+            leaf = name.split(".")[-1].split("::")[-1].lower()
+            if leaf and leaf not in NON_BINDING_DECORATORS:
+                found.append(stripped[:80])
+        elif len(current) - len(current.lstrip()) < def_indent:
+            break
+        index -= 1
+    return list(reversed(found))
+
+
 def _core_symbols(text: str, limit: int = 12, suffix: str = "") -> list[str]:
     """Return the largest functions in a file — not the first ones.
 

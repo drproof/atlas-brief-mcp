@@ -135,7 +135,7 @@ atlas --root examples/demo where "Where is the damage model?"
 atlas --root examples/demo brief "damage calculation"
 ```
 
-Any folder of `.md` files works — `docs/`, `specs/`, `adr/`, `atlas/`, `gdd/` — and top-level Markdown such as `README.md`, `CONTRIBUTING.md` or `CHANGELOG.md` is indexed too (agent rule files like `AGENTS.md`/`CLAUDE.md` are not; Work Orders are never written into them). The index lives in `<root>/.atlas/index.sqlite`, can be regenerated at any time, and your Markdown stays the source of truth.
+Any folder of `.md` files works — `docs/`, `specs/`, `adr/`, `atlas/`, `gdd/`, also nested in monorepos (`games/x/docs/`, `services/api/specs/`, up to 4 levels, never inside `node_modules`/`vendor`/build output), plus each first-level sub-project's `README.md` — and top-level Markdown such as `README.md`, `CONTRIBUTING.md` or `CHANGELOG.md` is indexed too (agent rule files like `AGENTS.md`/`CLAUDE.md` are not; Work Orders are never written into them). The index lives in `<root>/.atlas/index.sqlite`, can be regenerated at any time, and your Markdown stays the source of truth.
 
 ---
 
@@ -175,7 +175,7 @@ atlas init --force              # Regenerate deliberately from scratch
 - **Java & Kotlin** (`.java`, `.kt`)
 - **Swift** (`.swift`)
 
-Test functions (`test_*`, `Test*`, `*_test`) and framework-bound functions (`@decorator`, `@mcp.tool()`) are automatically excluded from unwired warnings.
+Test functions (`test_*`, `Test*`, `*_test`) and framework-bound functions (`@app.post(...)`, `@mcp.tool()`, `[HttpGet]`, `@rpc`) are automatically excluded from unwired warnings — and the wiring gate accepts them too, since the framework is their caller. Decorators that only change behaviour (`@staticmethod`, `@lru_cache`, `@override`, `#[inline]` …) do not count: an uncalled `@staticmethod` is still dead.
 
 ### Writing Without Google (100% Local Loop)
 
@@ -199,6 +199,20 @@ atlas check                                                      # CI / pre-comm
 ```
 
 ---
+
+### Synonyms (`atlas-aliases.yml`)
+
+Search is lexical (BM25), so it cannot know that *power* means *energy* in your docs. When `atlas_where` answers with `"confidence": "low"`, the docs usually use another word. Teach it once, in a file you commit:
+
+```yaml
+# atlas-aliases.yml (project root, versioned with Git)
+aliases:
+  power: [energy, fuse]
+  cryosleep: [cryo, sleepers]
+  lost: [defeat]
+```
+
+Each key adds its targets to any query containing it. The legacy location `.atlas/aliases.yml` is still read, but it lives in the git-ignored cache and cannot be shared.
 
 ## 🔌 MCP Client Setup
 
@@ -350,11 +364,11 @@ atlas measure --questions my-questions.txt    # One question per line
 ## 🧪 Automated Tests
 
 ```bash
-uv run pytest -q                                           # 293 unit & integration tests (offline, no Google libraries needed)
+uv run pytest -q                                           # 298 unit & integration tests (offline, no Google libraries needed)
 uv run python scripts/smoke_mcp.py --root examples/demo    # End-to-end JSON-RPC MCP smoke test
 ```
 
-All 293 tests run completely offline, with or without the `[google]` extra installed. Every Google Docs & Sheets interaction is tested against deterministic fakes — including edge cases where the API swallows a write or lags on export.
+All 298 tests run completely offline, with or without the `[google]` extra installed. Every Google Docs & Sheets interaction is tested against deterministic fakes — including edge cases where the API swallows a write or lags on export.
 
 ## 📄 License
 

@@ -135,3 +135,29 @@ def test_ambiguous_name_is_flagged_in_summary(tmp_path):
     assert result["ok"] is True
     assert len(result["symbols"][0]["ambiguous"]) == 2
     assert "2 definitions share this name" in verify.summary(result)
+
+
+def test_framework_decorator_counts_as_wiring(tmp_path):
+    """A FastAPI route or MCP tool is called by the framework, never by name."""
+    _write(
+        tmp_path,
+        "backend/server.py",
+        'from fastapi import FastAPI\napp = FastAPI()\n\n\n@app.post("/api/command")\n'
+        "async def send_command(req):\n    return {}\n",
+    )
+    result = verify.check(tmp_path, ["send_command"])
+    assert result["ok"] is True
+    assert result["symbols"][0]["bound_by"] == ['@app.post("/api/command")']
+    assert "bound by" in verify.summary(result)
+
+
+def test_non_binding_decorator_does_not_hide_dead_code(tmp_path):
+    _write(
+        tmp_path,
+        "src/util.py",
+        "import functools\n\n\nclass Tools:\n    @staticmethod\n    @functools.lru_cache\n"
+        "    def never_used_helper(x):\n        return x\n",
+    )
+    result = verify.check(tmp_path, ["never_used_helper"])
+    assert result["ok"] is False
+    assert "bound_by" not in result["symbols"][0]

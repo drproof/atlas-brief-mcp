@@ -119,9 +119,9 @@ def _health(fn):
 def _fresh():
     root, conn = _state()
     from . import gdocs, normalize
-    from .config import cache_dir
+    from .config import aliases_path
 
-    normalize.load_aliases(cache_dir(root) / "aliases.yml")
+    normalize.load_aliases(aliases_path(root))
     gdocs.auto_sync(root, conn)
     ensure_fresh(conn, root)
     return root, conn
@@ -213,7 +213,7 @@ def atlas_search(
     `atlas_where` returns no single match. Pass a returned `anchor` to `atlas_read` to inspect the full section.
 
     Behavior & Output:
-    - Read-only lexical search via SQLite FTS5 (no embeddings; project synonyms come from `.atlas/aliases.yml`).
+    - Read-only lexical search via SQLite FTS5 (no embeddings; project synonyms come from `atlas-aliases.yml`).
     - Returns a JSON string `{query, count, hits: [{anchor, doc_id, heading, breadcrumb, path, line, snippet, score}]}`.
       Returns `count: 0`, an empty `hits` list, and `hint` if nothing matches.
     """

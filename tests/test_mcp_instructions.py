@@ -90,8 +90,11 @@ def test_sheet_tools_hidden_without_spreadsheets(tmp_path, monkeypatch):
 
     monkeypatch.delenv("ATLAS_TOOLS", raising=False)
     conn = indexer.open_index(tmp_path)
-    hidden = mcp_server.hidden_tools(conn, _all_names())
-    assert hidden == set(mcp_server.SHEET_TOOLS)
+    names = _all_names()
+    visible = set(names) - mcp_server.hidden_tools(conn, names)
+    # Default: the lookup + wiring-gate core only.
+    assert visible == set(mcp_server.CORE_TOOLS)
+    assert not visible & {"atlas_tasks", "atlas_links", "atlas_lint"}
 
 
 def test_sheet_tools_offered_when_a_spreadsheet_is_bound(tmp_path, monkeypatch):
@@ -103,7 +106,11 @@ def test_sheet_tools_offered_when_a_spreadsheet_is_bound(tmp_path, monkeypatch):
         "INSERT INTO sync_state(drive_id, name, mime) VALUES ('s1', 'Balancing', ?)",
         (gdocs.SHEET_MIME,),
     )
-    assert mcp_server.hidden_tools(conn, _all_names()) == set()
+    names = _all_names()
+    visible = set(names) - mcp_server.hidden_tools(conn, names)
+    assert visible == set(mcp_server.CORE_TOOLS) | set(mcp_server.SHEET_TOOLS)
+    # `core` stays minimal even with a spreadsheet bound.
+    assert set(names) - mcp_server.hidden_tools(conn, names, mode="core") == set(mcp_server.CORE_TOOLS)
 
 
 def test_tool_modes_all_and_core(tmp_path):

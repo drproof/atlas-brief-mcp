@@ -31,7 +31,6 @@ from pathlib import Path
 # AGENTS.md recommending `atlas_code_find`, while the gate finds nothing in
 # a Python or TS project.
 from .bootstrap import (
-    DEF_PATTERNS,
     SKIP_KEYWORDS,
     _func_body_end,
     _paren_delta,

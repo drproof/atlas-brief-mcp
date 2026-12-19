@@ -247,7 +247,6 @@ def test_class_methods_have_correct_length(tmp_path):
     )
 
     scan = bootstrap.scan_repository(root)
-    texts = {f["path"]: f for f in scan["domains"]["(root)"]["files"]}
 
     # Only the long method is a core symbol, not the two short ones.
     assert scan["domains"]["(root)"]["symbols"] == ["long_one"]
@@ -341,14 +340,12 @@ def _ts_project(tmp_path, files: dict[str, str]):
 
 def test_typescript_multiline_signature_is_detected(tmp_path):
     """`export function x(\n …\n): T {` — the closing paren is on a different line."""
-    root = _ts_project(tmp_path, {"src/services.ts": TS_APP})
     names = {name for name, _start, _line in bootstrap._iter_defs(TS_APP)}
     assert "calculateRevenue" in names
 
 
 def test_react_wrappers_are_detected(tmp_path):
     """`React.memo((…) =>` and `forwardRef<…>((…) =>` are arrow functions."""
-    root = _ts_project(tmp_path, {"src/components.tsx": TS_APP})
     names = {name for name, _start, _line in bootstrap._iter_defs(TS_APP)}
     assert "Modal" in names
     assert "Input" in names
@@ -377,11 +374,12 @@ def test_control_structures_are_not_functions(tmp_path):
         "  return 'negative';\n"
         "}\n"
     )})
-    names = {item["symbol"] for item in bootstrap.scan_repository(root)["unwired"]}
+    unwired = {item["symbol"] for item in bootstrap.scan_repository(root)["unwired"]}
     symbols = bootstrap.scan_repository(root)["domains"]["src"]["symbols"]
 
     assert "if" not in symbols
     assert "for" not in symbols
+    assert not {"if", "for"} & unwired
     assert "decide" in symbols
 
 

@@ -38,7 +38,7 @@ INSTRUCTIONS = (
     "a row_key plus column name and computes the cell itself. "
     # --- Directness: prevents 15-call chains for one question ---
     "DIRECTNESS: one matching tool answers the question in ONE call. "
-    "Work order status = atlas_status. Open tasks = atlas_tasks. Symbol/file = atlas_code_find. "
+    "Work order status = atlas_status. Symbol/file = atlas_code_find. "
     "Do NOT additionally run `list tools`, the CLI, the MCP sources or the index to "
     "confirm a result: the tools read the same source files you would. "
     "A second call is justified only if the first returned an error or no match. "
@@ -1216,9 +1216,11 @@ def hidden_tools(conn, all_names, mode: str | None = None) -> set[str]:
     if mode == "all":
         return set()
     hidden: set[str] = set()
-    if mode == "core":
-        hidden |= names - CORE_TOOLS
-    if not _has_spreadsheets(conn):
+    # Default ('auto') = the lookup + wiring-gate core, plus the sheet tools once a
+    # spreadsheet is bound. Checkbox tasks, section links and doc lint are niche
+    # and cost ~750 tokens per session: opt in with ATLAS_TOOLS=all.
+    hidden |= names - CORE_TOOLS - SHEET_TOOLS
+    if mode == "core" or not _has_spreadsheets(conn):
         hidden |= names & SHEET_TOOLS
     return hidden
 

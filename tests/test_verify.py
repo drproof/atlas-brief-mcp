@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import pytest
 
 from atlas import publish, verify
 
@@ -177,7 +176,6 @@ def test_open_work_order_is_not_checked(tmp_path):
 
 def test_publish_skips_duplicate_with_same_status(tmp_path, monkeypatch):
     """The 2026-11-05 bug: four WOs were listed twice and `status` took the first."""
-    import json
 
     from atlas import status as status_mod
 

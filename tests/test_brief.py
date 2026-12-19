@@ -116,7 +116,7 @@ def test_brief_auto_selects_next_open_work_order_with_steps_and_symbols(tmp_path
 
 def test_brief_includes_handoff_context_and_protected_symbols(tmp_path):
     """`brief.build` includes recent `mutations.log` actions and warns about symbols in affected files guarded by earlier WOs."""
-    from atlas import audit, bootstrap, indexer, publish as publish_mod, verify
+    from atlas import audit, bootstrap, indexer, publish as publish_mod
 
     root = tmp_path / "proj"
     (root / "core").mkdir(parents=True)

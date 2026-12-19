@@ -447,7 +447,7 @@ def build(
             "Record the status through the tool. Do **not** edit the document yourself:",
             "",
             "```",
-            *([f'atlas set-status --task "<step substring>" --status done'] if wo_steps else []),
+            *(['atlas set-status --task "<step substring>" --status done'] if wo_steps else []),
             f'atlas set-status --wo {work_order} --status done{sym_flag}',
             f'atlas publish --wo {work_order} --title "<title>" '
             '--desc "<one sentence: what was implemented>"',
@@ -599,7 +599,7 @@ def build_queue(
         card.extend([
             f"**Checkoff for Work Order {wo_num}:**",
             "```",
-            *([f'atlas set-status --task "<step substring>" --status done'] if steps else []),
+            *(['atlas set-status --task "<step substring>" --status done'] if steps else []),
             f"atlas set-status --wo {wo_num} --status done{sym_flag}",
             "```",
             "",

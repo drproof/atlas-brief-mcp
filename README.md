@@ -63,7 +63,7 @@ That check runs **before** any network or filesystem write, so it costs nothing 
 
 All numbers below were measured with `atlas measure` on a real production project (5-tab specification document, 124 sections, 218 source files) — no synthetic estimates.
 
-> **Read these numbers fairly.** The baseline is reading whole files. A careful agent with targeted `Grep` + partial reads lands somewhere in between, and the default questions are derived from section headings, which favours the index. The table does not include atlas's own fixed cost: the tool definitions plus instructions sit in **every session**, whether a question is asked or not — ~7,100 tokens for all 16 tools, ~5,900 by default in a project without spreadsheets, ~5,200 with `ATLAS_TOOLS=core` (see [Tool profiles](#tool-profiles)). `atlas measure` prints that cost for your project and the number of questions after which it pays for itself (≈18 on the small demo project; far fewer on large doc sets). Run `atlas measure --questions` with your own questions for a number that applies to you.
+> **Read these numbers fairly.** The baseline is reading whole files. A careful agent with targeted `Grep` + partial reads lands somewhere in between, and the default questions are derived from section headings, which favours the index. The table does not include atlas's own fixed cost: the tool definitions plus instructions sit in **every session**, whether a question is asked or not — ~5,200 tokens by default (10 tools), ~7,100 with `ATLAS_TOOLS=all` (16 tools; see [Tool profiles](#tool-profiles)). `atlas measure` prints that cost for your project and the number of questions after which it pays for itself (≈15 on the small demo project; far fewer on large doc sets). Run `atlas measure --questions` with your own questions for a number that applies to you.
 
 | Task | Naive File Read (`Read` / `Grep`) | With `atlas` (SQLite FTS5 + AST/Regex) | Token Reduction |
 |---|---:|---:|---:|
@@ -80,7 +80,7 @@ All numbers below were measured with `atlas measure` on a real production projec
 | **Search Engine** | Linear grep | Embeddings or basic FTS | **Local SQLite FTS5 (BM25)** + EN/DE compound & umlaut folding |
 | **Code Symbol & Caller Lookup** | Manual grep across repo | ❌ None | ✅ **`atlas_code_find`** across 9 languages (definitions + call/ref counts) |
 | **Dead-Code Wiring Gate** | ❌ Trusts agent self-report | ❌ Read-only | ✅ **Refuses `✅ DONE`** when `verify_symbols` has 0 production callers (tests don't count) |
-| **Task & Work-Order State** | Lost when chat ends | ❌ None | ✅ **`atlas_status` / `atlas_tasks` / `atlas_brief`** persisted in docs |
+| **Task & Work-Order State** | Lost when chat ends | ❌ None | ✅ **`atlas_status` / `atlas_brief`** persisted in docs |
 | **Cloud & Privacy** | Local | Varies (often cloud embeddings) | **100% local & offline** (optional Google Docs/Sheets OAuth) |
 
 ---
@@ -219,6 +219,17 @@ Measured on 24 real questions with known answers across three projects (16 Germa
 | agent retries with synonyms after a weak result | 21 | — |
 | synonyms on the first call | 22 | — |
 
+**Held-out check.** Because those 24 questions were written by the same agent that tuned the weights, a separate agent wrote 43 new questions from the docs of the same three projects (34 answerable, phrased the way a person asks without the doc open; 9 not covered), and another agent that never saw the docs guessed 2–4 synonyms per question:
+
+| 43 held-out questions | v0.10.0 | v0.12.0 |
+|---|---|---|
+| correct, no synonyms (of 34) | 10 | 11 |
+| correct, retry with the blind synonyms after a weak result | — | **21** |
+| wrong but presented as confident (no synonyms) | 13 | **6** |
+| not-covered questions flagged weak (of 9) | 4 | **9** (7 after the retry) |
+
+Plain lexical search finds only about a third of naturally phrased questions. What carries over is the flag: most misses now say `confidence: low`, and the retry the hint asks for nearly doubles the hit rate. None of the weights were tuned on this set.
+
 A hit is also flagged weak when a word of the question occurs nowhere in the docs (the project has no "Matchmaking") and no synonym stands in for it. That halved confidently wrong answers (4 → 2) at the price of 2 correct English answers flagged weak, which costs the agent one extra ~60-token call. Separable German participles reach their noun ("aufgelöst" → "Auflösung"). These weights are tuned on those 24 questions; treat the numbers as indicative, not as a benchmark.
 
 For words that come up again and again, teach the project once, in a file you commit:
@@ -285,11 +296,11 @@ Every exposed tool costs context in every session, so `atlas serve` only offers 
 
 | `ATLAS_TOOLS` | Tools served | Fixed cost* |
 |---|---|---:|
-| `auto` (default) | All except the 3 spreadsheet tools — those appear once a Google Sheet is synced | ~5,900 tokens |
-| `core` | Lookup + wiring gate only: `where`, `search`, `read`, `outline`, `code_find`, `status`, `set_status`, `publish`, `plan`, `brief` | ~5,200 tokens |
-| `all` | All 16 | ~7,100 tokens |
+| `auto` (default) | The 10 core tools (`where`, `search`, `read`, `outline`, `code_find`, `status`, `set_status`, `publish`, `plan`, `brief`), plus the 3 spreadsheet tools once a Google Sheet is synced | ~5,200 tokens |
+| `core` | The 10 core tools only, even with a spreadsheet bound | ~5,200 tokens |
+| `all` | All 16, including the opt-in `atlas_tasks`, `atlas_links`, `atlas_lint` (marked † below) | ~7,100 tokens |
 
-<sub>*Tool schemas + server instructions, measured on the demo project. Set it like `ATLAS_ROOT` in the `env` block of your MCP config.</sub>
+<sub>*Tool schemas + server instructions, measured on the demo project. Until v0.11 the default also served `tasks`, `links` and `lint` (~750 tokens more); they are niche next to lookup and the wiring gate, so they became opt-in. The CLI commands `atlas tasks`, `atlas links` and `atlas lint` are unchanged. Set it like `ATLAS_ROOT` in the `env` block of your MCP config.</sub>
 
 | Category | Tool | Purpose |
 |---|---|---|
@@ -297,10 +308,10 @@ Every exposed tool costs context in every session, so `atlas serve` only offers 
 | **Read & Search** | `atlas_search` | Full-text BM25 search across all sections (EN + DE stop words & umlaut folding, optional `synonyms`) |
 | **Read & Search** | `atlas_read` | Read a single section by anchor (`offset` / `max_chars` budget control) |
 | **Read & Search** | `atlas_outline` | Full table of contents across all indexed documents (or one `doc`) |
-| **Read & Search** | `atlas_links` | Section cross-references, tags, sibling sections, and linked `implements:` code files |
+| **Read & Search** | `atlas_links` † | Section cross-references, tags, sibling sections, and linked `implements:` code files |
 | **Workflow & Briefs** | `atlas_plan` | Create an open Work Order with `- [ ]` steps, auto-linked to its spec anchor via `atlas_where` |
 | **Workflow & Briefs** | `atlas_brief` | Build a task brief for the next open Work Order (or the full open queue via `all_open=True` / `atlas next+`) |
-| **Workflow & Briefs** | `atlas_tasks` | List open/done Markdown checkbox tasks (`- [ ]` / `- [x]`), filterable by `@owner` |
+| **Workflow & Briefs** | `atlas_tasks` † | List open/done Markdown checkbox tasks (`- [ ]` / `- [x]`), filterable by `@owner` |
 | **Workflow & Briefs** | `atlas_status` | List all Work Orders (`⬜ OPEN`, `🚧 IN PROGRESS`, `✅ DONE`), spec anchors, steps, and `💡 ready to close` hints |
 | **Code & Wiring** | `atlas_code_find` | Locate symbol definitions, signatures, optional function bodies (`include_body`), **and call/ref counts** across 9 languages |
 | **Verified Writes** | `atlas_publish` | Append a verified Work Order status block — **blocks on `verify_symbols` with 0 callers** |
@@ -308,15 +319,15 @@ Every exposed tool costs context in every session, so `atlas serve` only offers 
 | **Spreadsheets** | `atlas_sheets` | List indexed spreadsheet tabs, headers, and row keys |
 | **Spreadsheets** | `atlas_sheet_update` | Update balancing cells by `row_key` + **column name** (never fragile `C14` coordinates) |
 | **Spreadsheets** | `atlas_sheet_append` | Append new rows by column name mapping |
-| **Diagnostics** | `atlas_lint` | Check docs for duplicate anchors, oversized sections, and broken `implements:` paths |
+| **Diagnostics** | `atlas_lint` † | Check docs for duplicate anchors, oversized sections, and broken `implements:` paths |
 
 ### Built-in MCP Prompts (`prompts/list`)
 
 | Prompt | Arguments | Purpose |
 |---|---|---|
-| `atlas_onboard` | — | Token-saving project onboarding (`atlas_outline` + `atlas_status` + `atlas_tasks` without reading full files) |
+| `atlas_onboard` | — | Token-saving project onboarding (outline + work order status + open checkbox tasks, without reading full files; works in every profile) |
 | `atlas_task_brief` | `task`, `wo` (opt.) | Gather relevant spec sections, `implements:` code targets, and existing symbol callers before writing code |
-| `atlas_pre_commit_audit` | `wo`, `symbols` | Pre-commit audit checklist (`atlas_lint`, `atlas_code_find` wiring check, and verified `atlas_set_status`) |
+| `atlas_pre_commit_audit` | `wo`, `symbols` | Pre-commit audit checklist (doc lint, wiring check and verified `atlas_set_status`; works in every profile) |
 
 ---
 

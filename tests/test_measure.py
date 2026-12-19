@@ -164,9 +164,10 @@ def test_measure_reports_fixed_tool_overhead(small_project, monkeypatch):
     payload = measure.measure(root, conn)
     overhead = payload["overhead"]
 
-    # No spreadsheet bound: the three sheet tools are not served, so not counted.
-    assert overhead["tools"] == 13
-    assert overhead["hidden"] == ["atlas_sheet_append", "atlas_sheet_update", "atlas_sheets"]
+    # Default profile, no spreadsheet bound: only the 10 core tools are served and counted.
+    assert overhead["tools"] == 10
+    assert overhead["hidden"] == ["atlas_links", "atlas_lint", "atlas_sheet_append",
+                                  "atlas_sheet_update", "atlas_sheets", "atlas_tasks"]
     assert measure.tool_overhead_tokens(conn, mode="all")["total"] > overhead["total"]
     assert overhead["tool_tokens"] > 1_000
     assert overhead["total"] == overhead["tool_tokens"] + overhead["instruction_tokens"]

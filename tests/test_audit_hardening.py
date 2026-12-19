@@ -5,7 +5,6 @@ import subprocess
 import time
 from pathlib import Path
 
-import pytest
 
 from atlas import (
     audit,
@@ -182,7 +181,6 @@ class _FragmentedDocsService:
         return raw[:b_start].decode("utf-16-le"), raw[b_end:].decode("utf-16-le")
 
     def _build_body(self, runs: list[str]) -> dict:
-        elements = []
         cursor = 1
         content = []
         # Group runs into paragraphs at '\n' so Google Docs structure is realistic.

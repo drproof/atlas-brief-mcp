@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import json
 import queue
+import os
 import subprocess
 import sys
 import threading
@@ -41,9 +42,12 @@ def main() -> int:
             python = candidate
             break
 
+    # Serve every tool, including the opt-in ones (atlas_tasks) this test calls.
+    env = {**os.environ, "ATLAS_TOOLS": "all"}
     proc = subprocess.Popen(
         [str(python), "-m", "atlas", "serve", "--root", args.root],
         cwd=str(ROOT),
+        env=env,
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,

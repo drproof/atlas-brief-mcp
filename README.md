@@ -57,6 +57,16 @@ That check runs **before** any network or filesystem write, so it costs nothing 
 
 **Known limit:** wiring is matched by name, not by resolved reference. If several definitions share a name, a caller of one also counts for the others — `atlas` flags such symbols as ambiguous instead of pretending certainty.
 
+**Checked on three real projects** (a Python tool, a Python/GDScript/TypeScript monorepo and a GDScript game; 1,140 functions):
+
+| | atlas | monorepo | game |
+|---|---|---|---|
+| functions refused although something calls them (independent grep) | 0 of 6 | 0 of 63 | 0 of 2 |
+| all production uses cut from a wired function → refused | 37/37 | 39/39 | 40/40 |
+| new, uncalled function with a realistic name → refused | 40/40 | 39/40 | 40/40 |
+
+The one that slipped through was named `find`: unrelated method calls with the same name (`row.find(glyph)`) count. Two more, `search` and `chunk`, slipped through until v0.13.0 because a local variable of the same name (`chunk = text[...]`) counted as a reference; it no longer does. Uses through a framework decorator (`@app.get`, `@mcp.tool`) count by design and are left out of the removal row. The check also found 5 dead functions in atlas itself, now removed, and a bug: a function named like a language keyword (`def where`, `def match`, `def render`) was reported as "not defined". That is fixed.
+
 ---
 
 ## 📊 Measured Benchmarks
@@ -129,7 +139,10 @@ The core install is just `mcp` + `pyyaml`. The Google client libraries are only 
 
 ### 2. Try it on the bundled demo project
 
+The demo ships with the repository, not with the PyPI package, so clone first:
+
 ```bash
+git clone https://github.com/drproof/atlas-brief-mcp && cd atlas-brief-mcp
 atlas --root examples/demo doctor
 atlas --root examples/demo where "Where is the damage model?"
 atlas --root examples/demo brief "damage calculation"
@@ -152,7 +165,7 @@ Scans the repository — **no LLM, no network, under 0.3 seconds for 50 files** 
 - **Context hotspots**: files over 10,000 tokens that should never be read whole.
 - **Unwired symbols**: functions over 15 lines whose name appears nowhere else — candidates for *"implemented but never connected"*.
 
-It also writes `AGENTS.md`, `.antigravityrules`, `.mcp.json`, and adds `.atlas/` to `.gitignore` — **but only if they don't already exist.** `atlas init` never overwrites your rules.
+It also writes `AGENTS.md`, `.antigravityrules`, `.mcp.json`, and adds `.atlas/` to `.gitignore` — **but only if they don't already exist.** `atlas init` never overwrites your rules. The generated `.mcp.json` and pre-commit hook start atlas the way your machine can: `atlas` when it is on your PATH, otherwise `uvx --from atlas-brief-mcp atlas`.
 
 ```bash
 atlas init --dry-run            # Preview what would be created, write nothing
@@ -193,6 +206,7 @@ atlas next+                                                      # Sequential ex
 # 3. Check off steps and close the Work Order (blocks if steps are open or symbols have 0 callers)
 atlas set-status --task "Apply armor curve" --status done        # - [ ] -> - [x] (WO shows 🚧 1/2 steps)
 atlas set-status --task "Test crit multiplier" --status done     # - [ ] -> - [x] (2/2 steps)
+# A substring that matches several open steps is refused with the candidates; add --wo N or more text.
 atlas set-status --wo 2 --status done --verify-symbols apply_damage  # ⬜ OPEN -> ✅ DONE
 atlas status                                                     # Reads the verified state + steps
 atlas check                                                      # CI / pre-commit regression guard
@@ -241,18 +255,20 @@ Plain lexical search finds only about a third of naturally phrased questions. Wh
 
 Keyword recall did not improve between versions; what improved is knowing when it failed. One caveat this set exposed: after a synonym retry, 8 wrong answers come back without the low-confidence flag, because a guessed synonym can match an unrelated section.
 
-**The agent's heading check closes part of that gap.** No coverage threshold separated right from wrong retried answers, but the headings did: on 55 confident answers from the development sets, a blind agent that saw only question, heading and breadcrumb kept all 38 correct ones and rejected 13 of 17 wrong ones (a text snippet added nothing). So since v0.12.2 a synonym match says `"via": "synonyms"` with a one-line hint to confirm the heading, and the server instructions ask for that check before relying on any result. End to end on a fourth unseen set (44 questions, blind synonyms, a separate agent following the server instructions):
+**The calling agent's heading check catches most of the rest.** No coverage threshold separated right from wrong retried answers, but the headings did: on 55 confident answers from the development sets, a blind agent that saw only question, heading and breadcrumb kept all 38 correct ones and rejected 13 of 17 wrong ones (a text snippet added nothing). End to end on a fourth unseen set (44 questions, blind synonyms, a separate agent deciding from atlas's final answer whether to rely on it), one run per variant:
 
-| 44 unseen questions | agent trusts atlas's flag only | agent also checks the heading |
-|---|---|---|
-| correct section relied on | 9 | **11** |
-| wrong section relied on | 11 | **8** |
-| answer to a not-covered question relied on | 5 | **0** |
-| correct section dismissed | 3 | **1** |
+| 44 unseen questions | follows atlas's flag only | agent, v0.12.1 instructions | agent, + "check the heading" (v0.13.0) | same, + a `via: synonyms` hint in the answer |
+|---|---|---|---|---|
+| correct section relied on | 9 | 12 | 12 | 12 |
+| wrong section relied on | 11 | 10 | **7** | 8 |
+| answer to a not-covered question relied on | 5 | 0 | 0 | 0 |
+| correct section dismissed | 3 | 0 | 0 | 0 |
 
-Half the bad answers are caught; 8 wrong ones still look plausible from their heading alone. How much this helps depends on the calling agent, and the hint and the instruction were not measured separately. Read the section before acting on it.
+Most of the gain comes from the agent itself: given a heading, it already drops off-topic answers. Asking it explicitly to check the heading removes a few more wrong answers (one run, so treat 10 → 7 as a small effect). A per-answer hint added nothing, so v0.13.0 removed it again; only the one-sentence instruction remains (+30 tokens per session).
 
-**Tried and dropped** (all measured, none shipped): Snowball stemming of question words (its apparent gain came from counting a word and its stem twice; without that, no gain), more stop words (fewer weak flags on wrong answers), requiring one synonym per missing word (4 correct answers flagged weak to catch 1 more uncovered question), and an optional semantic fallback with a 530 MB multilingual model2vec model for weak results (+3 on the development set, −3 on the unseen set).
+7 wrong answers still look plausible from their heading alone. Read the section before acting on it.
+
+**Tried and dropped** (all measured, none shipped): Snowball stemming of question words (its apparent gain came from counting a word and its stem twice; without that, no gain), more stop words (fewer weak flags on wrong answers), requiring one synonym per missing word (4 correct answers flagged weak to catch 1 more uncovered question), an optional semantic fallback with a 530 MB multilingual model2vec model for weak results (+3 on the development set, −3 on the unseen set), a per-answer `via: synonyms` hint (no effect beyond the instruction), and showing the agent four candidate headings instead of one (the right section is in the top five far more often than at rank one; on the development sets the agent picked 17 more right sections that way, but on a fifth unseen set it picked fewer right ones, 12 → 9, and twice as many wrong ones, 5 → 10).
 
 A hit is also flagged weak when a word of the question occurs nowhere in the docs (the project has no "Matchmaking") and no synonym stands in for it. That halved confidently wrong answers (4 → 2) at the price of 2 correct English answers flagged weak, which costs the agent one extra ~60-token call. Separable German participles reach their noun ("aufgelöst" → "Auflösung"). These weights are tuned on those 24 questions; treat the numbers as indicative, not as a benchmark.
 
@@ -363,7 +379,7 @@ Requires the extra: `uv tool install "atlas-brief-mcp[google]"` (for `uvx`: `--f
 
 - **Google Docs = Read-Only Design Source (GDD):** `atlas sync` exports multi-tab GDDs into `.atlas/cache/` for fast FTS5 search (`atlas_where`, `atlas_search`, `atlas_read`) without letting agents live-edit design prose or fight Drive export lag.
 - **Google Sheets = Balancing Tables (Read/Write):** `atlas_sheets`, `atlas_sheet_update`, and `atlas_sheet_append` update balancing rows deterministically by `row_key` + column name.
-- **Local Git Markdown (`docs/ARCHITECTURE.md`) = Authoritative Work Orders:** Work Orders, `- [x]` steps, and `.atlas/wo-symbols.yml` live in Git alongside your commits (0 ms latency across multiple agents).
+- **Local Git Markdown (`docs/ARCHITECTURE.md`) = Authoritative Work Orders:** Work Orders, `- [x]` steps, and the `Symbols:` each completed work order names live in Git alongside your commits (0 ms latency across multiple agents), so `atlas check` in CI or a fresh clone monitors the same symbols as your machine (`.atlas/wo-symbols.yml` is only a local, git-ignored copy).
 
 ```bash
 atlas auth                     # OAuth consent: Google Docs read-only + Google Sheets read/write
@@ -418,11 +434,11 @@ atlas measure --questions my-questions.txt    # One question per line
 ## 🧪 Automated Tests
 
 ```bash
-uv run pytest -q                                           # 309 unit & integration tests (offline, no Google libraries needed)
+uv run pytest -q                                           # 318 unit & integration tests (offline, no Google libraries needed)
 uv run python scripts/smoke_mcp.py --root examples/demo    # End-to-end JSON-RPC MCP smoke test
 ```
 
-All 309 tests run completely offline, with or without the `[google]` extra installed. Every Google Docs & Sheets interaction is tested against deterministic fakes — including edge cases where the API swallows a write or lags on export.
+All 318 tests run completely offline, with or without the `[google]` extra installed. Every Google Docs & Sheets interaction is tested against deterministic fakes — including edge cases where the API swallows a write or lags on export.
 
 ## 📄 License
 

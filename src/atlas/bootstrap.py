@@ -79,6 +79,44 @@ SKIP_KEYWORDS = {
     "render", "ngOnInit", "ngOnDestroy", "componentDidMount", "componentWillUnmount",
 }
 
+# The subset of SKIP_KEYWORDS that the engine, framework or runtime calls. A
+# definition with such a name is alive without a visible caller.
+_GD = (".gd",)
+_JS = (".js", ".jsx", ".ts", ".tsx")
+CALLBACK_NAMES = {
+    "main": None,  # entry point, any language
+    **{name: _GD for name in (
+        "_ready", "_init", "_process", "_physics_process", "_input",
+        "_unhandled_input", "_unhandled_key_input", "_enter_tree", "_exit_tree",
+        "_draw", "_notification", "_to_string")},
+    **{name: (".py",) for name in ("__init__", "__str__", "__repr__")},
+    **{name: _JS for name in (
+        "render", "ngOnInit", "ngOnDestroy", "componentDidMount", "componentWillUnmount")},
+}
+
+
+def is_callback(name: str, path: str) -> bool:
+    """A definition the engine/framework calls (`_ready` in .gd, `render` in .tsx)."""
+    if name not in CALLBACK_NAMES:
+        return False
+    suffixes = CALLBACK_NAMES[name]
+    return suffixes is None or path.endswith(suffixes)
+
+
+_DEFINER_RE = re.compile(r"\b(?:def|func|fn|fun|function)\s+(?:<[^>\n]*>\s*)?$")
+
+
+def is_explicit_definition(match_text: str, name: str) -> bool:
+    """True when `name` follows a definer keyword (`def where(`, `func match(`).
+
+    SKIP_KEYWORDS exists because C-style method patterns also match `if (` or
+    `while (`. Behind `def`/`func`/`fn`/`fun`/`function` such a name is a real
+    definition (`def where(...)` in Python, `def render(...)`), and dropping it
+    made the wiring gate report a wired function as "not defined".
+    """
+    head = match_text[: match_text.rfind(name)] if name in match_text else ""
+    return bool(_DEFINER_RE.search(head))
+
 _ANGLE_ATOM = r"(?:[^<>=\-\n]|-(?!>)|=(?!>)|->|=>)"
 _TYPE_PARAMS = rf"(?:<(?:{_ANGLE_ATOM}|<{_ANGLE_ATOM}*>)*>)"
 _PAREN_ATOM = r"(?:[^()\n]|\([^()\n]*\))"
@@ -795,10 +833,26 @@ def update_architecture_doc(existing_text: str, scan: dict, project: str = "") -
     return fresh
 
 
-HOOK_SCRIPT = """#!/usr/bin/env sh
-# Managed by `atlas init --hook`: verify completed Work Order symbols & links before commit
-atlas check
-"""
+def launcher() -> list[str]:
+    """The command that starts atlas on this machine, for generated configs.
+
+    A bare `atlas` only works when it is on PATH (`uv tool install`). Someone
+    who followed the zero-install `uvx` path has no `atlas` command, and a hook
+    or MCP config naming one fails ("atlas: command not found").
+    """
+    import shutil
+
+    if shutil.which("atlas"):
+        return ["atlas"]
+    return ["uvx", "--from", "atlas-brief-mcp", "atlas"]
+
+
+def hook_script() -> str:
+    return (
+        "#!/usr/bin/env sh\n"
+        "# Managed by `atlas init --hook`: verify completed Work Order symbols & links before commit\n"
+        f"{' '.join(launcher())} check\n"
+    )
 
 
 def install_git_hook(root: Path, dry_run: bool = False) -> tuple[bool, str]:
@@ -810,7 +864,8 @@ def install_git_hook(root: Path, dry_run: bool = False) -> tuple[bool, str]:
         if "atlas check" in existing:
             return False, rel
         if not dry_run:
-            suffix = ("" if existing.endswith("\n") else "\n") + "\n# atlas regression check\natlas check\n"
+            suffix = (("" if existing.endswith("\n") else "\n")
+                      + f"\n# atlas regression check\n{' '.join(launcher())} check\n")
             hook_path.write_text(existing + suffix, encoding="utf-8")
             try:
                 hook_path.chmod(0o755)
@@ -820,7 +875,7 @@ def install_git_hook(root: Path, dry_run: bool = False) -> tuple[bool, str]:
 
     if not dry_run:
         hook_path.parent.mkdir(parents=True, exist_ok=True)
-        hook_path.write_text(HOOK_SCRIPT, encoding="utf-8")
+        hook_path.write_text(hook_script(), encoding="utf-8")
         try:
             hook_path.chmod(0o755)
         except OSError:
@@ -875,20 +930,16 @@ ANTIGRAVITY_TEMPLATE = """# Atlas rules
   order, never a reopened old one.
 """
 
-# Written verbatim (never passed through `.format()`), so single braces: doubled
-# `{{` here once produced invalid JSON in every project `atlas init` touched.
-MCP_TEMPLATE = """{
-  "mcpServers": {
-    "atlas": {
-      "command": "atlas",
-      "args": ["serve"],
-      "env": {"ATLAS_ROOT": "."}
-    }
-  }
-}
-"""
+def mcp_template() -> str:
+    """`.mcp.json` for this project, starting atlas the way this machine can."""
+    import json
 
-GITIGNORE_LINES = (".atlas/", ".gdd/", "__pycache__/", "*.pyc")
+    command, *args = launcher()
+    server = {"command": command, "args": [*args, "serve"], "env": {"ATLAS_ROOT": "."}}
+    return json.dumps({"mcpServers": {"atlas": server}}, indent=2) + "\n"
+
+
+GITIGNORE_LINES = (".atlas/",)
 
 MANAGED_FILE = "managed.json"
 
@@ -1003,7 +1054,7 @@ def init_project(root, out: str | Path = "docs/ARCHITECTURE.md",
     for name, content in (
         ("AGENTS.md", AGENTS_TEMPLATE.format(name=root.name)),
         (".antigravityrules", ANTIGRAVITY_TEMPLATE),
-        (".mcp.json", MCP_TEMPLATE),
+        (".mcp.json", mcp_template()),
     ):
         path = root / name
         if path.exists():

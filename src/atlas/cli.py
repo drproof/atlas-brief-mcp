@@ -31,14 +31,20 @@ def _emit(payload: str, as_json: bool) -> None:
             return
         for hit in data["hits"]:
             print(f"{hit['path']}:{hit['line']}  § {hit['heading']}")
-            print(f"  {hit['anchor']}  (score {hit['score']})")
+            # BM25 scores are negative (lower = better) and mean nothing to a
+            # reader; the order already is the ranking.
+            print(f"  {hit['anchor']}")
             if hit.get("snippet"):
                 print(f"  {hit['snippet']}")
             print()
+        if data.get("truncated"):
+            print("(more results cut to fit the size limit — raise --max-chars or narrow the query)")
         return
 
     if data.get("found"):
         print(f"{data['path']}:{data['line']}  § {data['heading']}")
+        if data.get("confidence") == "low":
+            print(f"  ⚠ {data.get('hint', 'Weak match.')}")
         if data.get("breadcrumb"):
             print(f"  Path: {data['breadcrumb']}")
         print(f"  Anchor: {data['anchor']}")
@@ -65,6 +71,8 @@ def _emit(payload: str, as_json: bool) -> None:
 
     if "outline" in data:
         print(data["outline"])
+        if data.get("truncated"):
+            print("\n… outline cut to fit the size limit. Show one document with --doc NAME.")
         return
 
     if "tasks" in data:
@@ -309,7 +317,13 @@ def main(argv: list[str] | None = None) -> int:
             pass
 
     args = build_parser().parse_args(argv)
-    root = find_root(getattr(args, "root", None))
+    explicit_root = getattr(args, "root", None)
+    if explicit_root and not Path(explicit_root).expanduser().is_dir():
+        # Indexing a folder that does not exist used to create it (with an
+        # empty .atlas/ inside) and report success on 0 documents.
+        print(f"atlas: --root {explicit_root!r} is not a directory.", file=sys.stderr)
+        return 2
+    root = find_root(explicit_root)
     as_json = bool(getattr(args, "json", False))
 
     # Project synonyms for search (atlas-aliases.yml), mtime-checked.
@@ -528,6 +542,16 @@ def main(argv: list[str] | None = None) -> int:
             print(f"  ! {result['warning']}", file=sys.stderr)
         return 0 if result.get("verified") else 1
 
+    if args.command == "init" and args.dry_run:
+        # "write nothing": opening the index would create .atlas/index.sqlite.
+        from . import bootstrap
+
+        print(json.dumps(bootstrap.init_project(
+            root, out=args.out, force=args.force, dry_run=True,
+            update=args.update, hook=args.hook,
+        ), ensure_ascii=False, indent=2))
+        return 0
+
     conn = open_index(root)
 
     # Pull the latest Google state before any read command (5-minute cache).
@@ -546,14 +570,9 @@ def main(argv: list[str] | None = None) -> int:
         from . import bootstrap, lint as lint_mod
 
         report = bootstrap.init_project(
-            root, out=args.out, force=args.force, dry_run=args.dry_run,
+            root, out=args.out, force=args.force, dry_run=False,
             update=args.update, hook=args.hook,
         )
-        if args.dry_run:
-            # Nothing written, so nothing to index or lint.
-            print(json.dumps(report, ensure_ascii=False, indent=2))
-            return 0
-
         indexed = refresh(conn, root, force=True)
         # Lint with scope after writing managed.json: otherwise `init` fails
         # on unrelated legacy doc issues in any repo with existing docs.
@@ -576,7 +595,7 @@ def main(argv: list[str] | None = None) -> int:
         _emit(search_mod.read(conn, args.anchor, offset=args.offset,
                              max_chars=args.max_chars), as_json)
     elif args.command == "outline":
-        _emit(search_mod.outline(conn, doc=args.doc), as_json)
+        _emit(search_mod.outline(conn, doc=args.doc, max_chars=8000), as_json)
     elif args.command == "tasks":
         _emit(search_mod.tasks(conn, status=args.status, owner=args.owner), as_json)
     elif args.command == "links":
@@ -692,6 +711,11 @@ def main(argv: list[str] | None = None) -> int:
 
         payload = stats(conn)
         payload["active_root"] = str(root)
+        if not payload.get("docs"):
+            payload["warning"] = (
+                "No Markdown documents indexed under this root. Point --root at the "
+                "project folder (one with docs/, specs/ or a README.md)."
+            )
         # Regression guard: check symbols of completed work orders against the code.
         # Anything listed here is a ✅ that no longer matches current reality.
         try:

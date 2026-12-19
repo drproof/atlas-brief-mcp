@@ -32,6 +32,7 @@ from pathlib import Path
 # a Python or TS project.
 from .bootstrap import (
     SKIP_KEYWORDS,
+    is_explicit_definition,
     _func_body_end,
     _paren_delta,
     iter_def_patterns,
@@ -454,7 +455,9 @@ def find(
         for pattern in iter_def_patterns(path.suffix):
             for match in pattern.finditer(clean_text):
                 name = match.group("name")
-                if not name or name in SKIP_KEYWORDS:
+                if not name:
+                    continue
+                if name in SKIP_KEYWORDS and not is_explicit_definition(match.group(0), name):
                     continue
                 if needle not in name.lower():
                     continue
@@ -780,6 +783,13 @@ def references(root, symbol: str, limit: int = 20) -> dict:
 
     word = re.compile(rf"\b{re.escape(needle)}\b")
     call_re = re.compile(rf"\b{re.escape(needle)}\s*\(")
+    name = re.escape(needle)
+    variable_re = re.compile(
+        rf"^[ \t]*{name}\s*(?::[^=\n()]*)?=(?!=)"                          # name = … (statement, not f(name=…))
+        rf"|\b(?:var|let|const)\s+(?:[\[{{][^\]}}\n]*?)?\b{name}\b"   # var name / const [name, …]
+        rf"|\bfor\s+{name}\s+(?:in|of)\b",                               # for name in …
+        re.M,
+    )
     string_binding_re = _string_binding_re(needle)
 
     for path in _iter_all_sources(Path(root)):
@@ -812,6 +822,10 @@ def references(root, symbol: str, limit: int = 20) -> dict:
         raw_lines = text.splitlines()
         clean_lines = _strip_comments_and_docstrings(text, path.suffix)
         clean_text = "\n".join(clean_lines)
+        # A local variable of the same name (`chunk = text[...]`,
+        # `const [search, setSearch]`) makes every bare mention in this file a
+        # variable use, not a function reference. Calls `name(` still count.
+        shadowed = bool(variable_re.search(_mask_strings(clean_text, path.suffix)))
         def_lines = _definition_lines_in_text(text, needle, path.suffix)
         import_lines = _import_lines_in_text(clean_text, path.suffix)
 
@@ -831,7 +845,12 @@ def references(root, symbol: str, limit: int = 20) -> dict:
                 continue
             code_line = _mask_strings(clean_line, path.suffix)
             if word.search(code_line):
-                bucket = "calls" if call_re.search(code_line) else "refs"
+                if call_re.search(code_line):
+                    bucket = "calls"
+                elif shadowed:
+                    continue
+                else:
+                    bucket = "refs"
             elif string_binding_re.search(clean_line):
                 bucket = "refs"
             else:
@@ -845,12 +864,6 @@ def references(root, symbol: str, limit: int = 20) -> dict:
     result["refs"] = result["refs"][:limit]
     result["tests"] = result["tests"][:limit]
     return result
-
-
-def find_usages(root, symbol: str, limit: int = 20) -> list[dict]:
-    """Return calls **and** references as a single list — backward-compatible entry point."""
-    refs = references(root, symbol, limit=limit)
-    return refs["calls"] + refs["refs"]
 
 
 def render(
@@ -942,7 +955,7 @@ def render(
             lines.append(
                 "  Only tests reach it: a test proves the logic, not that production calls it."
             )
-        lines.append("  An implementation without a caller is dead code (see WO 8).")
+        lines.append("  An implementation without a caller is dead code.")
     elif usage["call_count"] == 0 and usage["ref_count"] > 0:
         lines.append(
             "  (no direct call, but bound — signals/Callables count as wiring)"

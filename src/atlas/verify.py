@@ -19,9 +19,11 @@ from __future__ import annotations
 
 from .config import cache_dir
 
+import re
 from pathlib import Path
 
 from . import code
+from .bootstrap import is_callback
 
 SYMBOLS_FILE = "wo-symbols.yml"
 
@@ -30,8 +32,37 @@ def symbols_path(root) -> Path:
     return cache_dir(root) / SYMBOLS_FILE
 
 
+_COMMITTED_SYMBOLS_RE = re.compile(
+    r"^Work Order (\d+)\b.*?\bSymbols:\s*((?:`[^`\n]+`(?:,\s*)?)+)", re.M)
+
+
+def _committed_wo_symbols(root_path: Path) -> dict[int, list[str]]:
+    """Symbols named in the committed work-order lines (`... · Symbols: `a`, `b``).
+
+    `.atlas/` is git-ignored, so `wo-symbols.yml` is missing in a fresh clone
+    and in CI, and `atlas check` there monitored nothing. The work-order line
+    in docs/ARCHITECTURE.md is committed and names the same symbols.
+    """
+    mapping: dict[int, list[str]] = {}
+    for path in (root_path / "docs" / "ARCHITECTURE.md", root_path / "ARCHITECTURE.md"):
+        try:
+            text = path.read_text(encoding="utf-8")
+        except OSError:
+            continue
+        for match in _COMMITTED_SYMBOLS_RE.finditer(text):
+            names = re.findall(r"`([^`\n]+)`", match.group(2))
+            if names:
+                wo = int(match.group(1))
+                mapping[wo] = list(dict.fromkeys(mapping.get(wo, []) + names))
+    return mapping
+
+
 def load_wo_symbols(root) -> dict[int, list[str]]:
-    """Return `{8: ['_dispatch_unit_class_skill'], 12: [...]}` — missing file = empty dict."""
+    """Return `{8: ['_dispatch_unit_class_skill'], 12: [...]}`.
+
+    Merges `.atlas/wo-symbols.yml` (local) with the `Symbols:` named in the
+    committed work-order lines, so CI and fresh clones see the same registry.
+    """
     from .config import CACHE_DIR, LEGACY_CACHE_DIR
 
     root_path = Path(root)
@@ -40,14 +71,14 @@ def load_wo_symbols(root) -> dict[int, list[str]]:
         root_path / CACHE_DIR / SYMBOLS_FILE,
     ]
     existing_paths = [p for p in candidates if p.exists()]
+    mapping: dict[int, list[str]] = _committed_wo_symbols(root_path)
     if not existing_paths:
-        return {}
+        return mapping
     try:
         import yaml
     except ImportError:  # pragma: no cover
-        return {}
+        return mapping
 
-    mapping: dict[int, list[str]] = {}
     for path in existing_paths:
         try:
             data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
@@ -188,6 +219,9 @@ def check(root, symbols: list[str]) -> dict:
         usage = code.references(root, symbol, limit=3)
         bound = usage["call_count"] + usage["ref_count"]
         decorators = _framework_bindings(root, exact)
+        if any(is_callback(symbol, d["path"]) for d in exact):
+            # `_ready`, `main`, `render`: the engine or runtime is the caller.
+            decorators = [*decorators, "engine/framework callback"]
 
         entry = {
             "symbol": symbol,
@@ -242,31 +276,8 @@ def refusal(result: dict) -> str:
     lines.append("")
     lines.append(
         "A ✅ without a caller documents an intention, not a "
-        "result (see WO 8). Wire it up, then publish again."
+        "result. Wire it up, then mark it done again."
     )
-    return "\n".join(lines)
-
-
-def summary(result: dict) -> str:
-    lines = []
-    for entry in result["symbols"]:
-        mark = "✓" if entry["ok"] else "✗"
-        where = entry["definition"] or "—"
-        line = (
-            f"  {mark} {entry['symbol']}  {where}  "
-            f"{entry['calls']} call(s), {entry['refs']} reference(s)"
-        )
-        if entry.get("tests"):
-            line += f", {entry['tests']} in tests (not counted)"
-        if entry.get("bound_by"):
-            line += f", bound by {entry['bound_by'][0]}"
-        lines.append(line)
-        if entry.get("ambiguous"):
-            lines.append(
-                f"    ⚠ {len(entry['ambiguous'])} definitions share this name "
-                f"({', '.join(entry['ambiguous'])}) — wiring is counted by name, "
-                "so check the call sites belong to this one"
-            )
     return "\n".join(lines)
 
 

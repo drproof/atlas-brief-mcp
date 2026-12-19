@@ -126,7 +126,7 @@ def test_init_scan_flags_function_only_tests_call(tmp_path):
     assert "compute_armor_curve" in unwired
 
 
-def test_ambiguous_name_is_flagged_in_summary(tmp_path):
+def test_ambiguous_name_is_flagged(tmp_path):
     _write(tmp_path, "src/a.py", "def reset_state():\n    pass\n")
     _write(tmp_path, "src/b.py", "def reset_state():\n    pass\n")
     _write(tmp_path, "src/main.py", "from .a import reset_state\n\nreset_state()\n")
@@ -134,7 +134,6 @@ def test_ambiguous_name_is_flagged_in_summary(tmp_path):
     result = verify.check(tmp_path, ["reset_state"])
     assert result["ok"] is True
     assert len(result["symbols"][0]["ambiguous"]) == 2
-    assert "2 definitions share this name" in verify.summary(result)
 
 
 def test_framework_decorator_counts_as_wiring(tmp_path):
@@ -148,7 +147,6 @@ def test_framework_decorator_counts_as_wiring(tmp_path):
     result = verify.check(tmp_path, ["send_command"])
     assert result["ok"] is True
     assert result["symbols"][0]["bound_by"] == ['@app.post("/api/command")']
-    assert "bound by" in verify.summary(result)
 
 
 def test_non_binding_decorator_does_not_hide_dead_code(tmp_path):
@@ -161,3 +159,43 @@ def test_non_binding_decorator_does_not_hide_dead_code(tmp_path):
     result = verify.check(tmp_path, ["never_used_helper"])
     assert result["ok"] is False
     assert "bound_by" not in result["symbols"][0]
+
+
+def test_keyword_named_functions_are_found_behind_a_definer(tmp_path):
+    """`where`, `match`, `render` are skip words for C-style patterns (`if (`),
+    but behind `def`/`func` they are real definitions. The gate used to call a
+    wired `def where(...)` "not defined"."""
+    _write(tmp_path, "src/search.py", "def where(topic):\n    return topic\n\n\ndef match(x):\n    return x\n")
+    _write(tmp_path, "src/cli.py", "from . import search\n\nsearch.where('a')\nsearch.match(1)\n")
+    result = verify.check(tmp_path, ["where", "match"])
+    assert result["ok"] is True, result["failed"]
+
+    _write(tmp_path, "src/util.js", "if (ready) {\n  go();\n}\n")
+    assert verify.check(tmp_path, ["if"])["symbols"][0]["defined"] is False
+
+
+def test_callback_names_are_bound_only_in_their_language(tmp_path):
+    _write(tmp_path, "game/player.gd", "extends Node\n\nfunc _ready():\n\tpass\n")
+    assert verify.check(tmp_path, ["_ready"])["ok"] is True
+
+    # A Python `render` is an ordinary function: uncalled means unwired.
+    _write(tmp_path, "src/report.py", "def render(rows):\n    return rows\n")
+    entry = verify.check(tmp_path, ["render"])["symbols"][0]
+    assert entry["defined"] is True and entry["ok"] is False
+
+
+def test_a_local_variable_of_the_same_name_is_not_wiring(tmp_path):
+    _write(tmp_path, "src/feature.py", "def chunk(text):\n    return text[:10]\n")
+    _write(tmp_path, "src/tools.py",
+           "def read(text):\n    chunk = text[:100]\n    return chunk\n")
+    _write(tmp_path, "web/Gallery.tsx",
+           "export function Gallery() {\n  const [chunk, setChunk] = useState('');\n  return chunk;\n}\n")
+    entry = verify.check(tmp_path, ["chunk"])["symbols"][0]
+    assert entry["ok"] is False and entry["refs"] == 0
+
+
+def test_passing_the_function_as_a_keyword_argument_still_counts(tmp_path):
+    _write(tmp_path, "src/handlers.py", "def on_save(event):\n    return event\n")
+    _write(tmp_path, "src/app.py",
+           "from .handlers import on_save\n\nregister(on_save=on_save)\nbus.connect(on_save)\n")
+    assert verify.check(tmp_path, ["on_save"])["ok"] is True

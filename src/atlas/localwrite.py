@@ -244,6 +244,7 @@ def find_task_line(
     task_query: str,
     wo: int | None = None,
     target_mark: str | None = None,
+    ambiguous: list | None = None,
 ) -> tuple[Path, str, re.Match] | None:
     """Return the file, full text, and regex match for a Markdown checkbox task.
 
@@ -286,6 +287,22 @@ def find_task_line(
     if not candidates:
         return None
     candidates.sort(key=lambda item: (item[0], item[1]))
+    if ambiguous is not None:
+        # Several equally good matches (e.g. "docs" in two open steps): the
+        # caller refuses instead of ticking the first one, possibly in the
+        # wrong work order. An exact full-text match is never ambiguous.
+        best_prio = candidates[0][0]
+        tied = [c for c in candidates if c[0] == best_prio]
+        exact = [c for c in tied if c[4].group("rest").strip().casefold() == needle]
+        if len(tied) > 1 and len(exact) != 1:
+            ambiguous.extend(
+                (c[4].group("rest").strip()[:100],
+                 _enclosing_wo_for_offset(_wo_context_map(c[3]), c[4].start())[0])
+                for c in tied
+            )
+        elif exact:
+            _, _, best_path, best_text, best_match = exact[0]
+            return best_path, best_text, best_match
     _, _, best_path, best_text, best_match = candidates[0]
     return best_path, best_text, best_match
 
@@ -298,7 +315,19 @@ def set_task_status(root: Path, conn, task: str, status: str,
     norm = _norm_status(status)
     target_char = "x" if norm == "done" else " "
 
-    found = find_task_line(root, task, wo=wo, target_mark=target_char)
+    tied: list = []
+    found = find_task_line(root, task, wo=wo, target_mark=target_char, ambiguous=tied)
+    if tied:
+        listing = "; ".join(f"'{text}' (WO {w})" if w is not None else f"'{text}'" for text, w in tied)
+        return {
+            "written": False,
+            "changed": False,
+            "verified": False,
+            "reason": (f"'{task}' matches {len(tied)} steps: {listing}. "
+                       "Use a longer part of the step text, or pass wo=N."),
+            "candidates": [{"task": text, "wo": w} for text, w in tied],
+            "source": "local",
+        }
     if found is None:
         hints = _collect_open_task_hints(root, wo=wo)
         scope_note = f" under Work Order {int(wo)}" if wo is not None else ""

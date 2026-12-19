@@ -17,6 +17,14 @@ from atlas import gdocs, sheets
 # Fake Sheets API
 # --------------------------------------------------------------------------
 
+def _col_index(letters: str) -> int:
+    """Inverse of sheets.col_letter (0-based), for the fake sheet below."""
+    index = 0
+    for ch in letters.upper():
+        index = index * 26 + (ord(ch) - 64)
+    return index - 1
+
+
 class _Request:
     def __init__(self, payload):
         self._payload = payload
@@ -51,7 +59,7 @@ class FakeValues:
             return _Request({"values": [list(row)] if row else []})
         column = "".join(ch for ch in cells if ch.isalpha())
         number = int("".join(ch for ch in cells if ch.isdigit()))
-        index = sheets.col_index(column)
+        index = _col_index(column)
         row = rows[number - 1] if len(rows) >= number else []
         value = row[index] if len(row) > index else ""
         return _Request({"values": [[value]] if value != "" else []})
@@ -65,7 +73,7 @@ class FakeValues:
             tab, cells = _split(entry["range"])
             column = "".join(ch for ch in cells if ch.isalpha())
             number = int("".join(ch for ch in cells if ch.isdigit()))
-            index = sheets.col_index(column)
+            index = _col_index(column)
             value = entry["values"][0][0]
             self.writes.append((tab, cells, value))
             rows = self.tabs.setdefault(tab, [])
@@ -149,7 +157,7 @@ def test_col_letter(index, letters):
 
 def test_col_letter_roundtrip():
     for index in range(0, 800):
-        assert sheets.col_index(sheets.col_letter(index)) == index
+        assert _col_index(sheets.col_letter(index)) == index
 
 
 def test_quote_tab_escapes_apostrophe():

@@ -172,7 +172,7 @@ def atlas_where(
     Behavior & Output:
     - Read-only, deterministic BM25 lookup against the local SQLite FTS5 index (auto-refreshed before query).
     - Returns a JSON string with `{found: true, anchor, path, line, heading, breadcrumb, alternatives, read_with}` when matched,
-      or `{found: false, hint}` when no section matches; `confidence: "low"` = weak match, retry with `synonyms`; `via: "synonyms"` = check the heading fits.
+      or `{found: false, hint}` when no section matches; `confidence: "low"` = weak match, retry with `synonyms`.
     """
     _, conn = _fresh()
     return search_mod.where(conn, topic, synonyms=synonyms)

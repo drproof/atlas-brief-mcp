@@ -46,16 +46,6 @@ def col_letter(index: int) -> str:
     return letters
 
 
-def col_index(letters: str) -> int:
-    """Inverse of col_letter — used in tests and reverse lookups."""
-    value = 0
-    for char in letters.strip().upper():
-        if not char.isalpha():
-            raise ValueError(f"Not a column letter: {letters!r}")
-        value = value * 26 + (ord(char) - ord("A") + 1)
-    return value - 1
-
-
 def quote_tab(tab: str) -> str:
     """Quote a tab name for A1 ranges: 'My Sheet' -> \"'My Sheet'\" (apostrophes doubled)."""
     return "'" + str(tab).replace("'", "''") + "'"
@@ -315,13 +305,6 @@ def _service(client_secret: str | None = None, write: bool = True):
         interactive=False, client_secret=client_secret, scopes=wanted
     )
     return build("sheets", "v4", credentials=creds, cache_discovery=False)
-
-
-def describe_change(change: dict) -> str:
-    return (
-        f"{change['column']} [{change['cell']}]: "
-        f"{change['old']!r} -> {change['new']!r}"
-    )
 
 
 def update(

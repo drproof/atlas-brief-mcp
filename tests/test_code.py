@@ -83,7 +83,8 @@ def test_usages_exclude_the_definition_itself(tmp_path):
         "\treturn ok\n",
         encoding="utf-8",
     )
-    usages = code.find_usages(root, "swap_positions_with_ally")
+    found = code.references(root, "swap_positions_with_ally")
+    usages = found["calls"] + found["refs"]
 
     assert len(usages) == 1
     assert usages[0]["path"] == "scripts/turn_manager.gd"

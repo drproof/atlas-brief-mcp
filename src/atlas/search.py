@@ -531,13 +531,6 @@ def where(conn: sqlite3.Connection, topic: str, max_chars: int = 400,
         "alternatives": alternatives,
         "read_with": f'atlas_read("{base}")',
     }
-    if synonyms and not is_weak(top, topic):
-        # Measured on 55 confident answers: an agent that checks the heading
-        # against the question keeps every correct one and rejects most wrong
-        # ones, which no coverage threshold managed. A guessed synonym is the
-        # usual way an unrelated section gets in, so ask for that check here.
-        payload["via"] = "synonyms"
-        payload["hint"] = "Found through your synonyms: confirm the heading fits the question."
     if is_weak(top, topic):
         # Say so instead of presenting the nearest neighbour as the answer.
         payload["confidence"] = "low"
@@ -555,7 +548,9 @@ def where(conn: sqlite3.Connection, topic: str, max_chars: int = 400,
         )
     text = _dumps(payload)
     # The breadcrumb is the most valuable extra context ("which tab?"), so drop
-    # it last — not at the same time as the alternatives.
+    # it last — not at the same time as the alternatives. Keeping more
+    # alternatives was measured and dropped: on unseen questions agents picked
+    # a wrong alternative more often than a right one.
     if len(text) > budget:
         payload.pop("alternatives", None)
         text = _dumps(payload)

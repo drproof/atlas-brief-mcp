@@ -86,7 +86,7 @@ def test_refusal_names_the_symbol_and_the_line(tmp_path):
     assert "Acceptance refused" in text
     assert "dispatch_skill" in text
     assert "scripts/unit.gd:1" in text
-    assert "WO 8" in text
+    assert "WO 8" not in text  # the author's own work order never leaks into user projects
 
 
 # --------------------------------------------------------------------------

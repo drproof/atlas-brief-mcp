@@ -36,7 +36,7 @@ def find_root(explicit: str | None = None) -> Path:
     """Determine the project root.
 
     Order: explicit path > ATLAS_ROOT/GDD_ROOT > upward search for
-    .atlas/ or .gdd/ > docs/specs > cwd.
+    .atlas/ or .gdd/ > gdd/ or specs/ > the git repository root > cwd.
 
     **The home directory is never a project.** That is where the global config
     folder `~/.atlas` (or `~/.gdd` with token and client secret) lives — accepting
@@ -60,6 +60,10 @@ def find_root(explicit: str | None = None) -> Path:
         if (candidate / "gdd").is_dir():
             return candidate
         if (candidate / "specs").is_dir() and any((candidate / "specs").glob("*.md")):
+            return candidate
+        if (candidate / ".git").exists():
+            # The repository root is the project. Searching on past it made a
+            # fresh clone inside another indexed folder index the parent.
             return candidate
     return cwd
 

@@ -217,12 +217,6 @@ def find_tab_body_with_text(document: dict, needle: str) -> tuple[str, str, dict
     return "", "", None
 
 
-def find_tab_with_text(document: dict, needle: str) -> tuple[str, str]:
-    """Return (tab_id, tab_title) of the tab whose text contains `needle`."""
-    tab_id, title, _body = find_tab_body_with_text(document, needle)
-    return tab_id, title
-
-
 _WO_HEADER_NUM_RE = re.compile(
     r"^\s*(?:#{1,6}\s+|\*{1,2})?Work\s*Order\s*(\d+)\s*(?:—|–|-|:)",
     re.IGNORECASE,
@@ -576,7 +570,6 @@ def _find_wo_section_in_body(body: dict):
     if not ends:
         return None, None
     return max(1, max(ends) - 1), heading_text
-
 
 
 def _tab_text_of(docs, document_id: str, tab_id: str = "") -> str:

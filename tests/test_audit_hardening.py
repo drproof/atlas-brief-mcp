@@ -901,8 +901,15 @@ def test_rescue_cached_work_orders_isolates_duplicate_steps_across_wos_and_bilin
     )
     conn = indexer.open_index(tmp_path)
     try:
-        # Unscoped task checkoff in WO 1 must record effective wo=1 in mutations.log
-        res_t1 = localwrite.set_task_status(tmp_path, conn, "Add unit tests", "done", wo=None)
+        # The same step text in two open work orders is ambiguous without wo=N:
+        # refuse and list both instead of ticking the first one.
+        refused = localwrite.set_task_status(tmp_path, conn, "Add unit tests", "done", wo=None)
+        assert refused["changed"] is False
+        assert [c["wo"] for c in refused["candidates"]] == [1, 2]
+        assert "- [ ] Add unit tests" in arch.read_text(encoding="utf-8")
+
+        # Scoped checkoff in WO 1 records wo=1 in mutations.log
+        res_t1 = localwrite.set_task_status(tmp_path, conn, "Add unit tests", "done", wo=1)
         assert res_t1["changed"] is True
         assert res_t1["wo"] == 1
         entries = audit.tail(tmp_path, limit=5)

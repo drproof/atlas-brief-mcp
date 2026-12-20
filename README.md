@@ -69,6 +69,17 @@ That check runs **before** any network or filesystem write, so it costs nothing 
 
 The one that slipped through was named `find`: unrelated method calls with the same name (`row.find(glyph)`) count. Two more, `search` and `chunk`, slipped through until v0.13.0 because a local variable of the same name (`chunk = text[...]`) counted as a reference; it no longer does. Uses through a framework decorator (`@app.get`, `@mcp.tool`) count by design and are left out of the removal row. The check also found 5 dead functions in atlas itself, now removed, and a bug: a function named like a language keyword (`def where`, `def match`, `def render`) was reported as "not defined". That is fixed.
 
+**How often does an agent need the gate? In a small, clear task: never.** Six agents each worked through the same four work orders in a small Python project (a loyalty discount, an event handler on an event bus, a receipt line, a new CLI command). The spec named where each feature takes effect; the work-order steps named only the function to write. Three agents marked orders done by editing the Markdown, three had to close them through the gate. A hidden end-to-end check then ran each feature through the app:
+
+| 12 work orders per group | without atlas | with the gate |
+|---|---|---|
+| marked done | 12/12 | 12/12 |
+| function called from production code | **12/12** | 12/12 |
+| feature works end to end | 12/12 | 11/12 (one rounding reading of an ambiguous spec, not wiring) |
+| agent tokens per agent | 76–77k | 80–84k |
+
+None of the agents left a function unwired, so the gate had nothing to refuse. The failure it was built for came from a long session in a large codebase (above); this test does not show how often that happens. Treat the gate as cheap insurance and a CI check (`atlas check` keeps closed orders wired), not as something a capable agent needs for every task.
+
 ---
 
 ## 📊 Measured Benchmarks

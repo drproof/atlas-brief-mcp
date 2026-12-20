@@ -92,7 +92,7 @@ def test_sheet_tools_hidden_without_spreadsheets(tmp_path, monkeypatch):
     conn = indexer.open_index(tmp_path)
     names = _all_names()
     visible = set(names) - mcp_server.hidden_tools(conn, names)
-    # Default: the lookup + wiring-gate core only.
+    # Default: the work-order + wiring-gate core only.
     assert visible == set(mcp_server.CORE_TOOLS)
     assert not visible & {"atlas_tasks", "atlas_links", "atlas_lint"}
 
@@ -122,6 +122,17 @@ def test_tool_modes_all_and_core(tmp_path):
     core_visible = set(names) - mcp_server.hidden_tools(conn, names, mode="core")
     assert core_visible == set(mcp_server.CORE_TOOLS)
     assert "atlas_set_status" in core_visible and "atlas_code_find" in core_visible
+
+
+def test_docs_mode_adds_full_text_search_and_outline(tmp_path):
+    from atlas import indexer
+
+    conn = indexer.open_index(tmp_path)
+    names = _all_names()
+    default = set(names) - mcp_server.hidden_tools(conn, names, mode="auto")
+    docs = set(names) - mcp_server.hidden_tools(conn, names, mode="docs")
+    assert not default & mcp_server.DOC_TOOLS
+    assert docs == default | mcp_server.DOC_TOOLS
 
 
 def test_apply_tool_profile_removes_tools_from_listing():

@@ -1,7 +1,7 @@
 [project]
 name = "atlas-brief-mcp"
-version = "0.14.0"
-description = "Local MCP index for project documentation: token-saving BM25 search, verified status lines, and multi-language code wiring gate"
+version = "0.15.0"
+description = "Wiring gate for coding agents: refuses DONE for code nothing calls, keeps work orders across chats, points into project docs"
 readme = "README.md"
 license = { file = "LICENSE" }
 requires-python = ">=3.10"

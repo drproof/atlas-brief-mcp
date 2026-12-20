@@ -909,23 +909,22 @@ def install_git_hook(root: Path, dry_run: bool = False) -> tuple[bool, str]:
 
 AGENTS_TEMPLATE = """# Project guidelines: {name}
 
-## Documentation
+## Work orders and documentation
 
-**Documentation is accessed through the `atlas` MCP server first:**
+**atlas tracks work orders and checks that delivered code is wired up:**
 
 | Question | Tool |
 |---|---|
-| "Where is ...?" | `atlas_where("topic")` |
-| Full section text | `atlas_read("<anchor>")` |
 | Which work orders are done? | `atlas_status()` |
 | Plan a new work order + steps | `atlas_plan("topic", steps=[...])` |
 | Task brief (or next open WO) | `atlas_brief()` |
-| Symbol/file in code | `atlas_code_find("name")` |
+| Symbol/file in code, with callers | `atlas_code_find("name")` |
+| Short pointer to a doc section | `atlas_where("topic")`, then `atlas_read("<anchor>")` |
 
 **Mandatory:**
-- For every documentation question use `atlas_where` first instead of reading
-  whole Markdown files. If atlas is unavailable, errors, or finds nothing, read
-  the specific source file directly — never stay blind because a tool is down.
+- Documentation: use `atlas_where` (a ~60-token pointer) or your own Grep/Read
+  on the specific file, whichever is cheaper. Never read whole folders of
+  Markdown.
 - `.atlas/` is off-limits to file tools: the cache is overwritten on the next
   sync, and reading it directly costs tens of thousands of tokens.
 - Work order status is a tool call, not a text edit: `atlas_publish` (new
@@ -940,9 +939,8 @@ AGENTS_TEMPLATE = """# Project guidelines: {name}
 
 ANTIGRAVITY_TEMPLATE = """# Atlas rules
 
-- **Documentation access goes through atlas first:** use the `atlas` MCP server
-  (`atlas_where`, `atlas_read`, `atlas_status`, `atlas_code_find`). If it is
-  unavailable or finds nothing, read the specific source file directly. Never
+- **Documentation:** `atlas_where` gives a short pointer (then `atlas_read`);
+  your own Grep/Read on the specific file works just as well. Never
   grep `.atlas/cache/` — the cache is overwritten on the next sync.
 - **`.atlas/` is off-limits to file tools.**
 - **Work order status is written by tool, not by editing:** `atlas_publish` for a

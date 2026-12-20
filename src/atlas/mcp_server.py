@@ -15,17 +15,15 @@ from .config import find_root
 from .indexer import ensure_fresh, open_index
 
 INSTRUCTIONS = (
-    "This server indexes the project's design and architecture documentation. "
-    "READING: For ANY documentation question use atlas_where or atlas_search first "
-    "instead of reading whole Markdown files — the index is faster and returns only "
-    "the relevant section. Never read .atlas/cache directly: it is overwritten on the "
-    "next sync. FALLBACK: if a tool returns an error or no match, read the specific "
-    "source file (not the cache) with your own file tools — atlas is a shortcut, "
-    "never a reason to stay blind. "
-    "Flow: atlas_where('topic') -> atlas_read(anchor) for the full text. "
-    "Before relying on a result, check that its heading fits the question. "
-    "If a result has confidence 'low' or an off-topic heading, retry with synonyms=[...] "
-    "(the docs' likely wording) before reading files. "
+    "This server tracks the project's Work Orders and checks that delivered code is "
+    "actually wired up; it also indexes the design and architecture documentation. "
+    "READING: atlas_where returns a ~60-token pointer to a doc section (then "
+    "atlas_read(anchor) for its text). Your own Grep/Read on the specific file finds "
+    "sections just as well (measured): use whichever is cheaper, but never read whole "
+    "folders of Markdown. Never read .atlas/cache directly: it is overwritten on the "
+    "next sync. Before relying on an atlas_where result, check that its heading fits "
+    "the question; if it has confidence 'low' or an off-topic heading, retry with "
+    "synonyms=[...] (the docs' likely wording) or search the files yourself. "
     "ROLE SPLIT: Synced Google Docs (.atlas/cache) are read-only design sources (GDD); "
     "local Git Markdown (docs/ARCHITECTURE.md) is the authoritative single source of truth "
     "for Work Orders and `- [x]` checklist steps; Google Sheets hold balancing tables. "
@@ -166,8 +164,8 @@ def atlas_where(
     """Locate the best-matching documentation section for a topic and return its pointer (~60 tokens) without full text.
 
     Use this tool FIRST for 'where is X documented?', 'which file covers Y?', or 'which section defines Z?'.
-    Follow up with `atlas_read(anchor)` only if you need the section body, or fall back to `atlas_search`
-    if you need multiple ranked snippets across documents.
+    Follow up with `atlas_read(anchor)` only if you need the section body. Grep on the specific file
+    works just as well; use whichever is cheaper.
 
     Behavior & Output:
     - Read-only, deterministic BM25 lookup against the local SQLite FTS5 index (auto-refreshed before query).
@@ -1186,14 +1184,15 @@ def prompt_pre_commit_audit() -> str:
 # Every exposed tool schema sits in the agent's context for the whole session,
 # asked or not (~6,000 tokens for all 16). Spreadsheet tools are dead weight in
 # a project without a synced spreadsheet, so they are only offered when one is
-# bound. `ATLAS_TOOLS=all` exposes everything, `ATLAS_TOOLS=core` keeps only
-# the lookup + wiring-gate essentials.
+# bound. Full-text search and the outline are opt-in too: against an agent that
+# greps the files itself they found nothing more (README, "Measured Benchmarks").
+# `ATLAS_TOOLS=docs` adds them, `all` exposes everything, `core` never adds sheets.
 
 SHEET_TOOLS = frozenset({"atlas_sheets", "atlas_sheet_update", "atlas_sheet_append"})
+DOC_TOOLS = frozenset({"atlas_search", "atlas_outline"})
 CORE_TOOLS = frozenset({
-    "atlas_where", "atlas_search", "atlas_read", "atlas_outline",
-    "atlas_code_find", "atlas_status", "atlas_set_status", "atlas_publish",
-    "atlas_plan", "atlas_brief",
+    "atlas_status", "atlas_set_status", "atlas_publish", "atlas_plan", "atlas_brief",
+    "atlas_code_find", "atlas_where", "atlas_read",
 })
 
 
@@ -1210,7 +1209,7 @@ def _has_spreadsheets(conn) -> bool:
 
 
 def hidden_tools(conn, all_names, mode: str | None = None) -> set[str]:
-    """Tool names to hide for this project and `ATLAS_TOOLS` mode (auto | all | core)."""
+    """Tool names to hide for this project and `ATLAS_TOOLS` mode (auto | docs | all | core)."""
     import os
 
     mode = (mode or os.environ.get("ATLAS_TOOLS") or "auto").strip().lower()
@@ -1218,10 +1217,11 @@ def hidden_tools(conn, all_names, mode: str | None = None) -> set[str]:
     if mode == "all":
         return set()
     hidden: set[str] = set()
-    # Default ('auto') = the lookup + wiring-gate core, plus the sheet tools once a
-    # spreadsheet is bound. Checkbox tasks, section links and doc lint are niche
-    # and cost ~750 tokens per session: opt in with ATLAS_TOOLS=all.
-    hidden |= names - CORE_TOOLS - SHEET_TOOLS
+    # Default ('auto') = the work-order + wiring-gate core, plus the sheet tools once
+    # a spreadsheet is bound. `docs` adds full-text search and the outline.
+    # Checkbox tasks, section links and doc lint stay opt-in: ATLAS_TOOLS=all.
+    visible = CORE_TOOLS | SHEET_TOOLS | (DOC_TOOLS if mode == "docs" else frozenset())
+    hidden |= names - visible
     if mode == "core" or not _has_spreadsheets(conn):
         hidden |= names & SHEET_TOOLS
     return hidden

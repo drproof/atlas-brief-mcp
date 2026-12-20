@@ -6,7 +6,7 @@
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
-**Project documentation as an index and a wiring gate — not as context fuel.**
+**A wiring gate for coding agents: no `✅ DONE` for code that nothing calls.**
 
 [Why atlas](#-the-refusal-why-atlas-exists) · [Measured Benchmarks](#-measured-benchmarks) · [30s Quickstart](#-30-second-quickstart) · [Bootstrap (`atlas init`)](#-bootstrap-an-existing-repository) · [MCP Client Setup](#-mcp-client-setup) · [The 16 Tools](#-the-16-tools) · [Google Docs & Sheets](#-google-docs--sheets-optional)
 
@@ -14,9 +14,11 @@
 
 ---
 
-`atlas` is a local MCP server for coding agents. Ask *"where is the damage model described?"* and get back a file, a line, and a section anchor (~60 tokens) — instead of dumping 20,000+ tokens of raw Markdown into the context window.
+`atlas` is a local MCP server that keeps a coding agent honest about what it delivered. When the agent finishes a task and tries to mark a work order `✅ DONE`, `atlas` checks the codebase first: **if the target function or class has zero callers/references in production code, the checkoff is refused.** Calls from test files and bare string mentions are reported, but never count: a test proves the logic, not that the product reaches it.
 
-When the agent finishes a task and tries to mark a work order `✅ DONE`, `atlas` checks the codebase first: **if the target function or class has zero callers/references in production code, the checkoff is refused.** Calls from test files and bare string mentions are reported, but never count: a test proves the logic, not that the product reaches it.
+Work orders and their steps live in `docs/ARCHITECTURE.md`, so the state of the work outlives the chat: `atlas_brief` hands the next session the open order, its spec section and the code it touches. `atlas check` runs the gate in CI.
+
+It also indexes your Markdown docs: `atlas_where` returns a file, line and section anchor (~60 tokens). Measured against an agent that greps the files itself, the index finds nothing more ([Measured Benchmarks](#-measured-benchmarks)); it is a cheap pointer, not the reason to install atlas.
 
 ```text
 ┌──────────────┐    ~60 tok     ┌──────────────┐   section only   ┌─────────────────┐
@@ -73,7 +75,7 @@ The one that slipped through was named `find`: unrelated method calls with the s
 
 All numbers below were measured with `atlas measure` on a real production project (5-tab specification document, 124 sections, 218 source files) — no synthetic estimates.
 
-> **Read these numbers fairly.** The baseline is reading whole files. A careful agent with targeted `Grep` + partial reads lands somewhere in between, and the default questions are derived from section headings, which favours the index. The table does not include atlas's own fixed cost: the tool definitions plus instructions sit in **every session**, whether a question is asked or not — ~5,200 tokens by default (10 tools), ~7,100 with `ATLAS_TOOLS=all` (16 tools; see [Tool profiles](#tool-profiles)). `atlas measure` prints that cost for your project and the number of questions after which it pays for itself (≈15 on the small demo project; far fewer on large doc sets). Run `atlas measure --questions` with your own questions for a number that applies to you.
+> **Read these numbers fairly.** The baseline is reading whole files. A careful agent with targeted `Grep` + partial reads lands somewhere in between, and the default questions are derived from section headings, which favours the index. The table does not include atlas's own fixed cost: the tool definitions plus instructions sit in **every session**, whether a question is asked or not — ~4,500 tokens by default (8 tools), ~5,200 with `ATLAS_TOOLS=docs` (10 tools, adds full-text search and the outline), ~7,100 with `ATLAS_TOOLS=all` (16 tools; see [Tool profiles](#tool-profiles)). `atlas measure` prints that cost for your project and the number of questions after which it pays for itself (≈15 on the small demo project; far fewer on large doc sets). Run `atlas measure --questions` with your own questions for a number that applies to you.
 
 **Against an agent that searches well, the doc search brings no measurable gain.** The table below compares against reading whole files. A head-to-head run against a capable coding agent tells a different story. Same unseen questions, one agent per variant, each writing down the file and heading that answer each question, or "not covered":
 
@@ -376,18 +378,19 @@ Every exposed tool costs context in every session, so `atlas serve` only offers 
 
 | `ATLAS_TOOLS` | Tools served | Fixed cost* |
 |---|---|---:|
-| `auto` (default) | The 10 core tools (`where`, `search`, `read`, `outline`, `code_find`, `status`, `set_status`, `publish`, `plan`, `brief`), plus the 3 spreadsheet tools once a Google Sheet is synced | ~5,200 tokens |
-| `core` | The 10 core tools only, even with a spreadsheet bound | ~5,200 tokens |
+| `auto` (default) | The 8 core tools (`status`, `set_status`, `publish`, `plan`, `brief`, `code_find`, `where`, `read`), plus the 3 spreadsheet tools once a Google Sheet is synced | ~4,500 tokens |
+| `docs` | The core plus full-text `search` and the document `outline` (the default until v0.14) | ~5,200 tokens |
+| `core` | The 8 core tools only, even with a spreadsheet bound | ~4,500 tokens |
 | `all` | All 16, including the opt-in `atlas_tasks`, `atlas_links`, `atlas_lint` (marked † below) | ~7,100 tokens |
 
-<sub>*Tool schemas + server instructions, measured on the demo project. Until v0.11 the default also served `tasks`, `links` and `lint` (~750 tokens more); they are niche next to lookup and the wiring gate, so they became opt-in. The CLI commands `atlas tasks`, `atlas links` and `atlas lint` are unchanged. Set it like `ATLAS_ROOT` in the `env` block of your MCP config.</sub>
+<sub>‡ served with `ATLAS_TOOLS=docs` or `all`. *Tool schemas + server instructions, measured on the demo project. Until v0.11 the default also served `tasks`, `links` and `lint` (~750 tokens more); they are niche next to lookup and the wiring gate, so they became opt-in. The CLI commands `atlas tasks`, `atlas links` and `atlas lint` are unchanged. Set it like `ATLAS_ROOT` in the `env` block of your MCP config.</sub>
 
 | Category | Tool | Purpose |
 |---|---|---|
 | **Read & Search** | `atlas_where` | Fast topic → file, line, heading & section anchor (~60 tokens); flags `confidence: low` when the best section holds less than half of the question's specific words; optional `synonyms` for the docs' wording |
-| **Read & Search** | `atlas_search` | Full-text BM25 search across all sections (EN + DE stop words & umlaut folding, optional `synonyms`) |
+| **Read & Search** | `atlas_search` ‡ | Full-text BM25 search across all sections (EN + DE stop words & umlaut folding, optional `synonyms`) |
 | **Read & Search** | `atlas_read` | Read a single section by anchor (`offset` / `max_chars` budget control) |
-| **Read & Search** | `atlas_outline` | Full table of contents across all indexed documents (or one `doc`) |
+| **Read & Search** | `atlas_outline` ‡ | Full table of contents across all indexed documents (or one `doc`) |
 | **Read & Search** | `atlas_links` † | Section cross-references, tags, sibling sections, and linked `implements:` code files |
 | **Workflow & Briefs** | `atlas_plan` | Create an open Work Order with `- [ ]` steps, auto-linked to its spec anchor via `atlas_where` |
 | **Workflow & Briefs** | `atlas_brief` | Build a task brief for the next open Work Order (or the full open queue via `all_open=True` / `atlas next+`) |
@@ -474,11 +477,11 @@ atlas measure --questions my-questions.txt    # One question per line
 ## 🧪 Automated Tests
 
 ```bash
-uv run pytest -q                                           # 328 unit & integration tests (offline, no Google libraries needed)
+uv run pytest -q                                           # 329 unit & integration tests (offline, no Google libraries needed)
 uv run python scripts/smoke_mcp.py --root examples/demo    # End-to-end JSON-RPC MCP smoke test
 ```
 
-All 328 tests run completely offline, with or without the `[google]` extra installed. Every Google Docs & Sheets interaction is tested against deterministic fakes — including edge cases where the API swallows a write or lags on export.
+All 329 tests run completely offline, with or without the `[google]` extra installed. Every Google Docs & Sheets interaction is tested against deterministic fakes — including edge cases where the API swallows a write or lags on export.
 
 ## 📄 License
 

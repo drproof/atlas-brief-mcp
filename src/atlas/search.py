@@ -511,7 +511,7 @@ def where(conn: sqlite3.Connection, topic: str, max_chars: int = 400,
     if not hits:
         payload = {
             "found": False,
-            "hint": "No match. Try shorter terms or use atlas_outline().",
+            "hint": "No match. Try shorter terms, synonyms=[...], or search the files yourself.",
         }
         return _dumps(payload)
 

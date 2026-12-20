@@ -369,7 +369,7 @@ def build(
         lines.extend(sections)
     else:
         lines.append(
-            "_No match in the documentation. Try different wording, or use `atlas_outline`._\n"
+            "_No match in the documentation. Try different wording, or search the docs yourself._\n"
         )
 
     lines.extend(["## 2. Affected files", ""])

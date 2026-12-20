@@ -1,17 +1,17 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-07-09/server.schema.json",
   "name": "io.github.drproof/atlas-brief-mcp",
-  "description": "Local BM25/FTS5 section index, task memory, and multi-language code wiring gate for AI coding agents.",
+  "description": "Wiring gate for AI coding agents: refuses DONE for code nothing calls; work orders that outlive the chat; doc pointers.",
   "repository": {
     "url": "https://github.com/drproof/atlas-brief-mcp",
     "source": "github"
   },
-  "version": "0.14.0",
+  "version": "0.15.0",
   "packages": [
     {
       "registryType": "pypi",
       "identifier": "atlas-brief-mcp",
-      "version": "0.14.0",
+      "version": "0.15.0",
       "transport": {
         "type": "stdio"
       },
@@ -29,7 +29,7 @@
         },
         {
           "name": "ATLAS_TOOLS",
-          "description": "Which tools to serve: 'auto' (default; spreadsheet tools only when a Google Sheet is synced), 'core' (lookup + wiring gate only), or 'all'.",
+          "description": "Which tools to serve: 'auto' (default: work orders, wiring gate, doc pointers; spreadsheet tools only when a Google Sheet is synced), 'docs' (adds full-text search and outline), 'core' (never spreadsheet tools), or 'all'.",
           "default": "auto"
         }
       ]

@@ -75,6 +75,21 @@ All numbers below were measured with `atlas measure` on a real production projec
 
 > **Read these numbers fairly.** The baseline is reading whole files. A careful agent with targeted `Grep` + partial reads lands somewhere in between, and the default questions are derived from section headings, which favours the index. The table does not include atlas's own fixed cost: the tool definitions plus instructions sit in **every session**, whether a question is asked or not — ~5,200 tokens by default (10 tools), ~7,100 with `ATLAS_TOOLS=all` (16 tools; see [Tool profiles](#tool-profiles)). `atlas measure` prints that cost for your project and the number of questions after which it pays for itself (≈15 on the small demo project; far fewer on large doc sets). Run `atlas measure --questions` with your own questions for a number that applies to you.
 
+**Against an agent that searches well, the doc search brings no measurable gain.** The table below compares against reading whole files. A head-to-head run against a capable coding agent tells a different story. Same unseen questions, one agent per variant, each writing down the file and heading that answer each question, or "not covered":
+
+| 38 questions, 3 projects (files holding the answers) | right | wrong | agent tokens | tool calls |
+|---|---|---|---|---|
+| Grep + Read only | 38/38 | 0 | 122k | 14 |
+| atlas first, file tools as fallback | 38/38 | 0 | 143k | 27 |
+| atlas with [search keywords](#search-keywords-per-section-atlas-keywordsyml) | 38/38 | 0 | 112k | 13 |
+
+| 26 questions, whole repo (211 Markdown files + code) | matches the expected section | other valid section | agent tokens | tool calls |
+|---|---|---|---|---|
+| Grep + Read only | 24/26 | 2 | 140k | 24 |
+| atlas first, file tools as fallback | 23/26 | 3 | 137k | 32 |
+
+The atlas agents fell back to Grep on 12 to 22 of the questions. Use atlas for what an agent cannot do by itself: the [wiring gate](#-the-refusal-why-atlas-exists), work-order state that outlives the chat, and short pointers when the agent's context is tight. Its doc search is a convenience, not an advantage.
+
 | Task | Naive File Read (`Read` / `Grep`) | With `atlas` (SQLite FTS5 + AST/Regex) | Token Reduction |
 |---|---:|---:|---:|
 | **Answer one doc question** (`atlas_where` → `atlas_read`) | 20,364 tokens | **875 tokens** | **−96%** |
